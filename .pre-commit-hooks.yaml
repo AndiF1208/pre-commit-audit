@@ -1,0 +1,7 @@
+- id: flutter-app-store-audit
+  name: Flutter App Store rejection-pattern audit
+  description: Blocks known App Store review-rejection patterns in Flutter iOS apps before commit.
+  entry: pre_commit_audit.py
+  language: script
+  pass_filenames: false
+  always_run: true
