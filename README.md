@@ -1,5 +1,7 @@
 # pre-commit-audit
 
+[![CI](https://github.com/AndiF1208/pre-commit-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/AndiF1208/pre-commit-audit/actions/workflows/ci.yml)
+
 pre-commit-audit is a single-file, dependency-free Python 3.9+ Git pre-commit hook that blocks commits containing known App Store review-rejection patterns in Flutter iOS apps.
 
 ## What it checks
