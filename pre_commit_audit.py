@@ -21,18 +21,31 @@ DIM = "\033[2m"
 RESET = "\033[0m"
 
 
-def fail(reason: str, fix: str = "") -> None:
-    print(f"{RED}✗{RESET} {reason}")
+def _printable(text) -> str:
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def _details(items) -> None:
+    for item in items:
+        print(f"    {DIM}{_printable(item)}{RESET}")
+
+
+def fail(reason: str, fix: str = "", details=()) -> int:
+    print(f"{RED}✗{RESET} {_printable(reason)}")
     if fix:
         print(f"  {DIM}{fix}{RESET}")
+    _details(details)
+    return 1
 
 
-def ok(reason: str) -> None:
+def ok(reason: str) -> int:
     print(f"{GREEN}✓{RESET} {reason}")
+    return 0
 
 
-def warn(reason: str) -> None:
+def warn(reason: str, details=()) -> None:
     print(f"{YELLOW}!{RESET} {reason}")
+    _details(details)
 
 
 def _read(p: Path) -> str:
@@ -46,92 +59,88 @@ def _line(text: str, pos: int) -> int:
     return text[:pos].count("\n") + 1
 
 
+def _balanced(text: str, start: int) -> str:
+    """The bracketed text opening at start; brackets in strings and comments don't count."""
+    depth = 0
+    token = re.compile(r"""'''[\s\S]*?'''|(['"])(?:\\.|(?!\1)[^\\\n])*\1|//.*|[(\[{)\]}]""")
+    for m in token.finditer(text, start):
+        depth += (m.group() in "([{") - (m.group() in ")]}")
+        if depth == 0:
+            return text[start : m.end()]
+    return text[start:]
+
+
 def check_share_position_origin(root: Path) -> int:
     """Every Share.share / Share.shareXFiles / SharePlus.share call needs a
     sharePositionOrigin, or the share sheet crashes on iPad (Guideline 2.1)."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
     bad = []
-    for dart in lib.rglob("*.dart"):
+    for dart in root.glob("lib/**/*.dart"):
         text = _read(dart)
-        for m in re.finditer(
-            r"(?:SharePlus\.(?:instance\.)?share|Share\.share(?:XFiles)?)\s*\(", text
-        ):
-            if "sharePositionOrigin" not in text[m.start() : m.start() + 1500]:
+        for m in re.finditer(r"(?:SharePlus\.(?:instance\.)?share|Share\.share(?:XFiles)?)\s*\(", text):
+            args = _balanced(text, m.end() - 1)
+            var = re.fullmatch(r"\(\s*(\w+)\s*,?\s*\)", args)
+            if var:
+                init = rf"(?s).*\b{var.group(1)}\s*=\s*(?:const\s+)?ShareParams\("
+                found = re.match(init, text[: m.start()]) or re.match(init, text)
+                args = _balanced(text, found.end() - 1) if found else ""
+            if "sharePositionOrigin" not in args:
                 bad.append(f"{dart.relative_to(root)}:{_line(text, m.start())}")
     if bad:
-        fail(
+        return fail(
             "Share call without sharePositionOrigin (crashes on iPad, Guideline 2.1)",
             "Pass sharePositionOrigin: <the button's Rect> to every share call",
+            bad[:5],
         )
-        for b in bad[:5]:
-            print(f"    {DIM}{b}{RESET}")
-        return 1
-    ok("Share calls have sharePositionOrigin")
-    return 0
+    return ok("Share calls have sharePositionOrigin")
 
 
 def check_iap_dedupe_guard(root: Path) -> int:
     """The IAP dedupe ledger must be keyed by the real purchase id. Falling back
     to the product id or a synthetic key lets restores grant twice."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
-    candidates = (
-        list(lib.rglob("**/iap/*.dart"))
-        + list(lib.rglob("**/controllers/*purchase*.dart"))
-        + list(lib.rglob("**/iap/*purchase*.dart"))
+    candidates = {*root.glob("lib/**/iap/*.dart"), *root.glob("lib/**/controllers/*purchase*.dart")}
+    purchase = r"(?:[Pp]urchase|[Tt]x|[Tt]ransaction)I[dD]\b"
+    product = r"[\w.]*[Pp]roductI[dD]\b"
+    fallback_re = re.compile(
+        rf"{purchase}!?\s*\?\?\s*{product}"
+        rf"|{purchase}[^;,{{}}]*\s\?\s(?:[^;?,]*:\s*)?(?:{product}|'[^'\s]*\$\{{)"
+        r"|'noTxId'"
     )
     bad = []
-    for dart in set(candidates):
+    for dart in candidates:
         text = _read(dart)
-        if not any(k in text for k in ("markProcessed", "addProcessedPurchase", "recordProcessedPurchase")):
-            continue
-        smells = re.findall(r"(\?\?\s*[\w.]*[Pp]roductId|'noTxId'|productId.*:.*\$\{)", text)
-        if smells:
-            bad.append((dart.relative_to(root), smells[:2]))
+        smells = fallback_re.findall(text)
+        if smells and re.search("markProcessed|addProcessedPurchase|recordProcessedPurchase", text):
+            bad.append(f"{dart.relative_to(root)}: {smells[:2]}")
     if bad:
-        fail(
+        return fail(
             "IAP grant uses a synthetic-key fallback for the dedupe ledger (double grants, Guideline 3.1.1)",
             "Reject the grant when purchaseId is null/empty; never fall back to productId or a synthetic key",
+            bad[:3],
         )
-        for path, smells in bad[:3]:
-            print(f"    {DIM}{path}: {smells}{RESET}")
-        return 1
-    if candidates:
-        ok("IAP grant code has no synthetic-key fallbacks")
-    return 0
+    return ok("IAP grant code has no synthetic-key fallbacks") if candidates else 0
 
 
 def check_clearall_preserves_ledger(root: Path) -> int:
     """A "clear all data" action must keep the processed-purchase ledger, or
     a restore after clearing grants consumables again."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
+    ledger_key = r"[pP]rocessed_?(?:[pP]urchase|[tT]x)\w*\b(?!\()"
+    store_clear = r"(?:[pP]ref(?:erence)?s|[sS]torage)(?:\.getInstance\(\)\))?[!?]?\.{1,2}(?:clear|deleteAll)\(\s*\)"
     bad = []
-    for dart in lib.rglob("*.dart"):
+    for dart in root.glob("lib/**/*.dart"):
         text = _read(dart)
-        if "clearAll" not in text:
-            continue
-        m = re.search(r"clearAll\s*\(\s*\)\s*async\s*\{(.*?)\n\s*\}", text, re.DOTALL)
-        if m and re.search(
-            r"remove\([^)]*(?:processed_?(?:purchase|tx)_?[iI]ds?|_kProcessedPurchases?"
-            r"|StorageKeys\.processedPurchaseIds|_kProcessedTxIds)",
-            m.group(1),
+        m = re.search(r"(?m)^([ \t]*).*\bclearAll\s*\(\s*\)\s*async\s*\{(.*\}$|[\s\S]*?^\1\})", text)
+        if m and (
+            re.search(rf"remove\([^)]*{ledger_key}", m.group(2))
+            or re.search(store_clear, m.group(2)) and re.search(ledger_key, text)
         ):
             bad.append(dart.relative_to(root))
     if bad:
-        fail(
+        return fail(
             "clearAll() deletes the IAP dedupe ledger (re-grant after clearing data)",
             "Keep the processed-purchase-ids key in clearAll(); delete only user/gameplay data",
+            bad[:3],
         )
-        for b in bad[:3]:
-            print(f"    {DIM}{b}{RESET}")
-        return 1
-    ok("clearAll() preserves IAP dedupe ledger")
-    return 0
+    return ok("clearAll() preserves IAP dedupe ledger")
 
 
 def _paywall_files(lib: Path) -> list:
@@ -146,42 +155,33 @@ def _paywall_files(lib: Path) -> list:
 def check_paywall_terms_privacy(root: Path) -> int:
     """Every paywall needs tappable Terms of Use (EULA) and Privacy Policy
     links (Guideline 3.1.2)."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
-    paywalls = _paywall_files(lib)
+    paywalls = [f for f in _paywall_files(root / "lib") if "Widget build(" in _read(f)]
     if not paywalls:
         return 0
     # Links may be opened through a shared helper (openLegalUrl, LegalLinks)
     # whose launchUrl lives in another file; accept that only if some file in
     # lib/ really launches URLs.
-    repo_has_launch = any(
-        "url_launcher" in t or "launchUrl" in t for t in (_read(p) for p in lib.rglob("*.dart"))
-    )
+    launch_re = re.compile("url_launcher|launchUrl")
+    repo_has_launch = any(launch_re.search(_read(p)) for p in root.glob("lib/**/*.dart"))
     wrapper_re = re.compile(r"open(?:Legal|Terms|Privacy)Url|LegalLinks|openLegal\b")
     bad = []
     for f in paywalls:
         text = _read(f)
         found = {
-            "url_launcher": "url_launcher" in text
-            or "launchUrl" in text
-            or (bool(wrapper_re.search(text)) and repo_has_launch),
-            "terms": "stdeula" in text or re.search(r"(?i)terms\b", text) is not None,
+            "url_launcher": bool(launch_re.search(text) or wrapper_re.search(text) and repo_has_launch),
+            "terms": "stdeula" in text or re.search(r"(?i)terms", text) is not None,
             "privacy": re.search(r"(?i)privacy", text) is not None,
-            "tap": any(w in text for w in ("TapGestureRecognizer", "TextButton", "InkWell", "GestureDetector")),
+            "tap": re.search(r"\bon(?:Tap|Pressed)\b", text) is not None,
         }
         if not all(found.values()):
-            bad.append((f.relative_to(root), found))
+            bad.append(f"{f.relative_to(root)}: {found}")
     if bad:
-        fail(
+        return fail(
             "Paywall is missing a tappable Terms of Use / Privacy Policy link (Guideline 3.1.2)",
             "Add tappable Terms of Use and Privacy Policy links that open via url_launcher",
+            bad[:3],
         )
-        for path, found in bad[:3]:
-            print(f"    {DIM}{path}: {found}{RESET}")
-        return 1
-    ok(f"All {len(paywalls)} paywall file(s) have Terms+Privacy tappable links")
-    return 0
+    return ok(f"All {len(paywalls)} paywall file(s) have Terms+Privacy tappable links")
 
 
 def check_info_plist_ipad_requires_fullscreen(root: Path) -> int:
@@ -191,29 +191,30 @@ def check_info_plist_ipad_requires_fullscreen(root: Path) -> int:
     if not plist.exists():
         return 0
     text = _read(plist)
-    has_landscape = "UIInterfaceOrientationLandscapeLeft" in text and "UIInterfaceOrientationLandscapeRight" in text
+    ipad = re.search(r"(?s)Orientations~ipad</key>\s*(<array\s*/>|<array>.*?</array>)", text)
+    orientations = ipad.group(1) if ipad else text
+    has_landscape = all(f"UIInterfaceOrientationLandscape{side}" in orientations for side in ("Left", "Right"))
     has_fullscreen = re.search(r"<key>UIRequiresFullScreen</key>\s*<true\s*/>", text) is not None
-    if not has_landscape and not has_fullscreen:
-        fail(
+    project = _read(root / "ios" / "Runner.xcodeproj" / "project.pbxproj")
+    families = re.findall(r'TARGETED_DEVICE_FAMILY(?:\[.*?\]")?\s*=\s*"?([\d, ]*\d)', project)
+    if set(families) != {"1"} and not has_landscape and not has_fullscreen:
+        return fail(
             "Info.plist: portrait-only universal app without UIRequiresFullScreen=true (upload validation fails)",
             "plutil -insert UIRequiresFullScreen -bool YES ios/Runner/Info.plist",
         )
-        return 1
     if "UILaunchStoryboardName" in text and not re.search(
         r"<key>UILaunchStoryboardName</key>\s*<string>LaunchScreen</string>", text
     ):
-        fail(
+        return fail(
             "Info.plist: UILaunchStoryboardName must be 'LaunchScreen' (no .storyboard suffix)",
             "plutil -replace UILaunchStoryboardName -string LaunchScreen ios/Runner/Info.plist",
         )
-        return 1
-    ok("Info.plist iPad orientation settings OK")
-    return 0
+    return ok("Info.plist iPad orientation settings OK")
 
 
 TRACKING_SDKS = [
-    "firebase_analytics", "mixpanel", "amplitude", "segment_analytics_flutter",
-    "posthog", "appsflyer", "adjust_sdk", "google_mobile_ads", "applovin_max",
+    "firebase_analytics", "mixpanel_flutter", "amplitude_flutter", "segment_analytics",
+    "posthog_flutter", "appsflyer_sdk", "adjust_sdk", "google_mobile_ads", "applovin_max",
     "firebase_crashlytics", "sentry_flutter",
 ]
 
@@ -232,14 +233,12 @@ def check_tracking_sdks(root: Path) -> int:
         if pkg not in allowed and re.search(rf"^\s+{re.escape(pkg)}\s*:", text, re.MULTILINE)
     ]
     if hit:
-        fail(
+        return fail(
             f"Tracking/ads/crash SDKs in pubspec.yaml: {', '.join(hit)}",
             "Remove them, or allow on purpose with PCA_ALLOW_SDKS=" + ",".join(hit)
             + " (then declare the data in App Privacy)",
         )
-        return 1
-    ok("No tracking/ads/crash SDKs in pubspec")
-    return 0
+    return ok("No tracking/ads/crash SDKs in pubspec")
 
 
 PLACEHOLDER_HOSTS = [
@@ -251,77 +250,62 @@ PLACEHOLDER_HOSTS = [
 def check_placeholder_urls_and_emails(root: Path) -> int:
     """Placeholder URLs or emails in lib/ mean a broken support/privacy link
     (Guideline 1.5 / 5.1.1)."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
     bad = []
-    for dart in lib.rglob("*.dart"):
+    for dart in root.glob("lib/**/*.dart"):
         text = _read(dart)
         for host in PLACEHOLDER_HOSTS:
-            pattern = rf"https?://[^\"'\s]*{re.escape(host)}[^\"'\s]*|[a-zA-Z0-9._+-]+@{re.escape(host)}"
+            host = re.escape(host)
+            pattern = rf"https?://[^\"'\s]*{host}[^\"'\s]*|(?<![a-zA-Z0-9._+-])[a-zA-Z0-9._+-]+@{host}"
             for m in re.finditer(pattern, text):
                 bad.append(f"{dart.relative_to(root)}:{_line(text, m.start())}  {m.group(0)}")
     if bad:
-        fail(
+        return fail(
             "Placeholder URLs / emails in lib/",
             "Replace them with your real support URL, privacy policy URL and contact email",
+            bad[:5],
         )
-        for b in bad[:5]:
-            print(f"    {DIM}{b}{RESET}")
-        return 1
     ok("No placeholder URLs / emails in lib/")
     return 0
+
+
+def _rebuilds(field: str) -> bool:
+    m = re.search(r"onChanged:\s*\([^)]*\)\s*(?:=>\s*setState\(|(?:async\s*)?(\{))", field)
+    return bool(m) and (not m.group(1) or "setState(" in _balanced(field, m.start(1)))
 
 
 def check_controller_gated_button_has_listener(root: Path) -> int:
     """`onPressed: ctrl.text.isEmpty ? ...` is only evaluated at build time. Without
     a TextField `onChanged: (_) => setState(...)` on the same controller, pasting
     text never enables the button (Guideline 2.1 rejection on iPad)."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
     bad = []
-    for dart in lib.rglob("*.dart"):
+    for dart in root.glob("lib/**/*.dart"):
         text = _read(dart)
-        for m in re.finditer(
-            r"onPressed:\s*([_a-zA-Z][a-zA-Z0-9_]*)\.text\.(?:trim|length|isEmpty|isNotEmpty)", text
-        ):
+        for m in re.finditer(r"onPressed:\s*([_a-zA-Z]\w*)\.text\.(?:trim|length|isEmpty|isNotEmpty)", text):
             ctrl = re.escape(m.group(1))
-            if re.search(
-                rf"controller:\s*{ctrl}\s*,[^}}]*onChanged:\s*\([^)]*\)\s*=>\s*setState", text, re.DOTALL
-            ):
+            if re.search(rf"\b{ctrl}\.addListener\(|valueListenable:\s*{ctrl}\s*[,)]", text):
                 continue
-            hint = "add TextField onChanged"
-            if re.search(rf"{ctrl}\.addListener\(", text):
-                hint = "addListener found; verify it calls setState on every change"
-            bad.append(f"{dart.relative_to(root)}:{_line(text, m.start())}  ({hint})")
+            fields = [_balanced(text, f.end() - 1) for f in re.finditer(r"Field\(", text)]
+            if not any(re.search(rf"controller:\s*{ctrl}\s*[,)]", f) and _rebuilds(f) for f in fields):
+                bad.append(f"{dart.relative_to(root)}:{_line(text, m.start())}  (add TextField onChanged)")
     if bad:
-        fail(
+        return fail(
             "Button onPressed gated on controller.text without a rebuild trigger (Guideline 2.1)",
             "Add onChanged: (_) => setState(() {}) to the TextField, or validate inside the handler",
+            bad[:3],
         )
-        for b in bad[:3]:
-            print(f"    {DIM}{b}{RESET}")
-        return 1
-    ok("Controller-gated buttons have rebuild triggers")
-    return 0
+    return ok("Controller-gated buttons have rebuild triggers")
 
 
 def check_subscription_disclosure_uses_live_price(root: Path) -> int:
     """Warn (never block) on hard-coded subscription prices in paywall copy;
     use the localized store price instead."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
     bad = []
-    for f in _paywall_files(lib):
+    for f in _paywall_files(root / "lib"):
         text = _read(f)
         for m in re.finditer(r"\\?\$\d+\.\d{2}.*?(?:per month|monthly|/month|/mo)", text, re.IGNORECASE):
             bad.append(f"{f.relative_to(root)}:{_line(text, m.start())}")
     if bad:
-        warn("Hard-coded subscription price in paywall copy; use the store's localized price")
-        for b in bad[:3]:
-            print(f"    {DIM}{b}{RESET}")
+        warn("Hard-coded subscription price in paywall copy; use the store's localized price", bad[:3])
     return 0
 
 
@@ -343,11 +327,10 @@ def check_tap_recognizer_in_stateless(root: Path) -> int:
             elif re.search(r"\bclass\s+\w+\s+extends\s+(StatefulWidget|State<)", line):
                 in_stateless = False
             elif "recognizer: TapGestureRecognizer()" in line and in_stateless:
-                fail(
+                failures += fail(
                     f"TapGestureRecognizer created in StatelessWidget.build() (leak): {dart.relative_to(root)}",
                     "Use a StatefulWidget: create the recognizer in initState, dispose it in dispose()",
                 )
-                failures += 1
                 break
     if failures == 0:
         ok("No TapGestureRecognizer leaks in StatelessWidgets")
@@ -357,31 +340,36 @@ def check_tap_recognizer_in_stateless(root: Path) -> int:
 def check_iap_dedupe_before_entitlement(root: Path) -> int:
     """Record the purchase id BEFORE writing the entitlement; a crash between
     the two awaits otherwise grants twice on the next restore."""
-    lib = root / "lib"
-    if not lib.exists():
-        return 0
     failures = 0
     seen = False
-    for f in lib.rglob("purchase_controller.dart"):
+    for f in root.glob("lib/**/purchase_controller.dart"):
         lines = _read(f).split("\n")
-        we_lines = [i for i, line in enumerate(lines) if "writeEntitlement(" in line]
+        # The lookbehinds skip declarations such as "Future<void> writeEntitlement(".
+        call = r"(?<!void )(?<![\w>]> )\b(?:%s)\("
+        record = call % "addProcessedPurchaseId|markPurchaseProcessed|markProcessed"
+        we_lines = [i for i, line in enumerate(lines) if re.search(call % r"\w*writeEntitlement", line)]
         seen = seen or bool(we_lines)
-        pp_lines = [
-            i for i, line in enumerate(lines)
-            if re.search(r"\b(addProcessedPurchaseId|markPurchaseProcessed|markProcessed)\(", line)
-        ]
+        pp_lines = [i for i, line in enumerate(lines) if re.search(record, line)]
         for w in we_lines:
             if not any(w < p <= w + 15 for p in pp_lines):
                 continue
-            # writeEntitlement inside the "already processed / restored" branch is legitimate.
-            look_back = "\n".join(lines[max(0, w - 40) : w])
-            if any(k in look_back for k in ("isPurchaseProcessed", "isProcessed(", "PurchaseStatus.restored")):
+            look_back = "\n".join(lines[max(0, w - 40) : w + 1]).rpartition("writeEntitlement(")[0]
+            if re.search(record, re.split(r"[{}]", look_back)[-1]):
                 continue
-            fail(
-                f"IAP grant writes the entitlement before the dedupe record: {f.relative_to(root)} line {w + 1}",
-                "Await addProcessedPurchaseId(txId) BEFORE await writeEntitlement()",
+            # writeEntitlement inside the "already processed / restored" branch is legitimate, but an
+            # early-return guard or "purchased || restored" does not prove that branch.
+            look_back = re.sub(
+                r"if \([^;{}]*\bis(?:Purchase)?Processed\([^;{}]*\)\s*\{?\s*(?:return|continue);"
+                r"|PurchaseStatus\.purchased\b[^|&;{}]*\|\|[^|&;{}]*PurchaseStatus\.restored"
+                r"|PurchaseStatus\.restored\b[^|&;{}]*\|\|[^|&;{}]*PurchaseStatus\.purchased",
+                "", look_back,
             )
-            failures += 1
+            if not any(k in look_back for k in ("isPurchaseProcessed", "isProcessed(", "PurchaseStatus.restored")):
+                failures += fail(
+                    "IAP grant writes the entitlement before the dedupe record: "
+                    f"{f.relative_to(root)} line {w + 1}",
+                    "Await addProcessedPurchaseId(txId) BEFORE await writeEntitlement()",
+                )
     if failures == 0 and seen:
         ok("IAP grant records dedupe before entitlement")
     return failures
@@ -416,7 +404,7 @@ def main(argv=None) -> int:
     if root is None:
         print("not a Flutter project; pre-commit-audit skipped")
         return 0
-    print(f"{DIM}pre-commit-audit @ {root}{RESET}\n")
+    print(f"{DIM}pre-commit-audit @ {_printable(root)}{RESET}\n")
     failures = sum(check(root) for check in CHECKS)
     print()
     if failures:

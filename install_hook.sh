@@ -10,14 +10,14 @@ target="$(cd "${1:-.}" && pwd)"
 [ -f "$target/pubspec.yaml" ] || { echo "Not a Flutter project: $target" >&2; exit 1; }
 top="$(git -C "$target" rev-parse --show-toplevel)" || { echo "Not a git repository: $target" >&2; exit 1; }
 [ "$(cd "$top" && pwd -P)" = "$(cd "$target" && pwd -P)" ] || {
-  echo "The Flutter app must be the repository root ($top). Run the script from CI or the pre-commit framework instead." >&2
+  echo "The Flutter app must be the repository root ($top). Run the script from CI, or use the pre-commit framework with args: [path/to/app]." >&2
   exit 1
 }
+! shared="$(git -C "$target" config core.hooksPath)" || { echo "Refusing: core.hooksPath is set ($shared), other repositories may use the same hooks." >&2; exit 1; }
 hooks="$(git -C "$target" rev-parse --git-path hooks)"
 case "$hooks" in /*) ;; *) hooks="$target/$hooks" ;; esac
 mkdir -p "$hooks"
 dest="$hooks/pre-commit"
-
 if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then
   echo "Already installed: $dest"
   exit 0
