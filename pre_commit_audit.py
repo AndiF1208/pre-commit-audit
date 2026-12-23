@@ -129,9 +129,11 @@ def check_clearall_preserves_ledger(root: Path) -> int:
     for dart in root.glob("lib/**/*.dart"):
         text = _read(dart)
         m = re.search(r"(?m)^([ \t]*).*\bclearAll\s*\(\s*\)\s*async\s*\{(.*\}$|[\s\S]*?^\1\})", text)
-        if m and (
-            re.search(rf"remove\([^)]*{ledger_key}", m.group(2))
-            or re.search(store_clear, m.group(2)) and re.search(ledger_key, text)
+        body = m.group(2) if m else ""
+        clears = list(re.finditer(store_clear, body))
+        if re.search(rf"remove\([^)]*{ledger_key}", body) or (
+            clears and re.search(ledger_key, text)
+            and not re.search(r"[pP]rocessed_?(?:[pP]urchase|[tT]x)", body[clears[-1].end():])
         ):
             bad.append(dart.relative_to(root))
     if bad:
@@ -196,7 +198,10 @@ def check_info_plist_ipad_requires_fullscreen(root: Path) -> int:
     has_landscape = all(f"UIInterfaceOrientationLandscape{side}" in orientations for side in ("Left", "Right"))
     has_fullscreen = re.search(r"<key>UIRequiresFullScreen</key>\s*<true\s*/>", text) is not None
     project = _read(root / "ios" / "Runner.xcodeproj" / "project.pbxproj")
-    families = re.findall(r'TARGETED_DEVICE_FAMILY(?:\[.*?\]")?\s*=\s*"?([\d, ]*\d)', project)
+    runner = "\n".join(b for b in re.findall(r"(?ms)buildSettings = \{(.*?)^[ \t]*\};[ \t]*$", project)
+                       if re.search(r'INFOPLIST_FILE\s*=\s*"?Runner/Info\.plist"?\s*;', b))
+    family = r'TARGETED_DEVICE_FAMILY(?:\[.*?\]")?\s*=\s*"?([\d, ]*\d)'
+    families = re.findall(family, runner) or re.findall(family, project)
     if set(families) != {"1"} and not has_landscape and not has_fullscreen:
         return fail(
             "Info.plist: portrait-only universal app without UIRequiresFullScreen=true (upload validation fails)",
@@ -268,7 +273,12 @@ def check_placeholder_urls_and_emails(root: Path) -> int:
     return 0
 
 
-def _rebuilds(field: str) -> bool:
+def _rebuilds(text: str, start: int) -> bool:
+    depth = 1
+    while start and depth:
+        start -= 1
+        depth += (text[start] == ")") - (text[start] == "(")
+    field = _balanced(text, start) if depth == 0 else ""
     m = re.search(r"onChanged:\s*\([^)]*\)\s*(?:=>\s*setState\(|(?:async\s*)?(\{))", field)
     return bool(m) and (not m.group(1) or "setState(" in _balanced(field, m.start(1)))
 
@@ -284,8 +294,8 @@ def check_controller_gated_button_has_listener(root: Path) -> int:
             ctrl = re.escape(m.group(1))
             if re.search(rf"\b{ctrl}\.addListener\(|valueListenable:\s*{ctrl}\s*[,)]", text):
                 continue
-            fields = [_balanced(text, f.end() - 1) for f in re.finditer(r"Field\(", text)]
-            if not any(re.search(rf"controller:\s*{ctrl}\s*[,)]", f) and _rebuilds(f) for f in fields):
+            fields = re.finditer(rf"controller:\s*{ctrl}\s*[,)]", text)
+            if not any(_rebuilds(text, f.start()) for f in fields):
                 bad.append(f"{dart.relative_to(root)}:{_line(text, m.start())}  (add TextField onChanged)")
     if bad:
         return fail(
@@ -347,14 +357,16 @@ def check_iap_dedupe_before_entitlement(root: Path) -> int:
         # The lookbehinds skip declarations such as "Future<void> writeEntitlement(".
         call = r"(?<!void )(?<![\w>]> )\b(?:%s)\("
         record = call % "addProcessedPurchaseId|markPurchaseProcessed|markProcessed"
-        we_lines = [i for i, line in enumerate(lines) if re.search(call % r"\w*writeEntitlement", line)]
-        seen = seen or bool(we_lines)
-        pp_lines = [i for i, line in enumerate(lines) if re.search(record, line)]
-        for w in we_lines:
-            if not any(w < p <= w + 15 for p in pp_lines):
+        for w in (i for i, line in enumerate(lines) if re.search(call % r"\w*writeEntitlement", line)):
+            seen = True
+            if not any(re.search(record, p) for p in lines[w + 1:w + 16]):
                 continue
             look_back = "\n".join(lines[max(0, w - 40) : w + 1]).rpartition("writeEntitlement(")[0]
-            if re.search(record, re.split(r"[{}]", look_back)[-1]):
+            method = re.split(r"(?m)^(?:  )?(?!(?:\}[ \t]+)?(?:if|else|for|while|do|switch|try|catch|finally)\b)"
+                              r"\S[^\n]*\{[ \t]*$", look_back)[-1]
+            while re.search(r"\{[^{}]*\}", method):
+                method = re.sub(r"\{[^{}]*\}", "", method)
+            if re.search(record, method):
                 continue
             # writeEntitlement inside the "already processed / restored" branch is legitimate, but an
             # early-return guard or "purchased || restored" does not prove that branch.

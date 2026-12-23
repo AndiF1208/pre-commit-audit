@@ -28,6 +28,15 @@ PLIST_PER_DEVICE = """<plist><dict>
 
 PBXPROJ = "ios/Runner.xcodeproj/project.pbxproj"
 IPHONE_ONLY = "TARGETED_DEVICE_FAMILY = 1;\nTARGETED_DEVICE_FAMILY = 1;\n"
+RUNNER_PROJECT = """buildSettings = {
+  INFOPLIST_FILE = Runner/Info.plist;
+  HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/**";
+  TARGETED_DEVICE_FAMILY = %s;
+};
+buildSettings = {
+  TARGETED_DEVICE_FAMILY = %s;
+};
+"""
 
 PAYWALL_OK = """import 'package:url_launcher/url_launcher.dart';
 Widget build(BuildContext context) => Column(children: [
@@ -87,6 +96,9 @@ RED = {
         "ios/Runner/Info.plist": PLIST_PORTRAIT,
         PBXPROJ: 'TARGETED_DEVICE_FAMILY = 1;\nTARGETED_DEVICE_FAMILY = "1,2";\n',
     },
+    "plist_runner_universal_override": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: RUNNER_PROJECT % ('"1,2"', "1"),
+    },
     "plist_ipad_portrait": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, PORTRAIT)},
     "plist_iphone_only_storyboard": {
         "ios/Runner/Info.plist": PLIST_OK.replace("LaunchScreen", "LaunchScreen.storyboard"),
@@ -114,6 +126,11 @@ RED = {
         "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
         "Future<void> clearAll() async {\n  await prefs.clear();\n}\n"
     },
+    "clearall_ledger_write_before_clear": {
+        "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
+        "Future<void> clearAll() async {\n  final ids = prefs.getStringList(_kProcessedTxIds) ?? [];\n"
+        "  await prefs.setStringList(_kProcessedTxIds, ids);\n  await prefs.clear();\n}\n"
+    },
     "dedupe_order_early_return": {
         "lib/purchase_controller.dart": "Future<void> grant() async {\n"
         "  if (await isPurchaseProcessed(id)) return;\n"
@@ -123,6 +140,17 @@ RED = {
         "lib/purchase_controller.dart": "Future<void> grant() async {\n"
         "  if (p.status == PurchaseStatus.purchased || p.status == PurchaseStatus.restored) {\n"
         "    await writeEntitlement(e);\n    await addProcessedPurchaseId(id);\n  }\n}\n"
+    },
+    "dedupe_order_record_in_sibling": {
+        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
+        "  if (coins) {\n    await markProcessed(id);\n  } else {\n"
+        "    await writeEntitlement(e);\n    await markProcessed(id);\n  }\n}\n"
+    },
+    "dedupe_order_after_arrow_method": {
+        "lib/purchase_controller.dart": "class Purchases {\n"
+        "  Future<void> remember(String id) => _ledger.markProcessed(id);\n"
+        "  Future<void> grant() async {\n    await writeEntitlement(e);\n"
+        "    await markProcessed(id);\n  }\n}\n"
     },
     "email": {"lib/links.dart": "const s = 'support" "@example.com';\n"},
 }
@@ -148,9 +176,15 @@ GREEN = {
     },
     "paywall_without_widget": {"lib/paywall_controller.dart": "class PaywallController {}\n"},
     "plist_iphone_only": {"ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: IPHONE_ONLY},
+    "plist_runner_iphone_override": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: RUNNER_PROJECT % ("1", '"1,2"'),
+    },
     "plist_ipad_landscape": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (PORTRAIT, LANDSCAPE)},
     "controller_gate_arrow_after": {
         "lib/form.dart": GATED_BUTTON + "final f = TextField(controller: ctrl, onChanged: (_) => setState(() {}));\n"
+    },
+    "controller_gate_search_bar": {
+        "lib/form.dart": GATED_BUTTON + "final f = SearchBar(controller: ctrl, onChanged: (_) => setState(() {}));\n"
     },
     "controller_gate_arrow_before": {
         "lib/form.dart": GATED_BUTTON + "final f = TextField(onChanged: (_) => setState(() {}), controller: ctrl);\n"
@@ -179,6 +213,19 @@ GREEN = {
         "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
         "Future<void> clearAll() async {\n  scores.clear();\n  await prefs.remove('score');\n}\n"
     },
+    "clearall_ledger_write_after_clear": {
+        "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
+        "Future<void> clearAll() async {\n  final ids = prefs.getStringList(_kProcessedTxIds) ?? [];\n"
+        "  await prefs.clear();\n  await prefs.setStringList(_kProcessedTxIds, ids);\n}\n"
+    },
+    "clearall_ledger_class_key_after_clear": {
+        "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.clear();\n"
+        "  await prefs.setStringList(StorageKeys.processedPurchaseIds, ids);\n}\n"
+    },
+    "clearall_ledger_helper_after_clear": {
+        "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.clear();\n"
+        "  await _saveProcessedPurchaseIds(ids);\n}\n"
+    },
     "clearall_remove_in_next_method": {
         "lib/storage.dart": "class S {\n  Future<void> clearAll() async {\n    await prefs.remove('score');\n  }\n\n"
         "  Future<void> resetLedger() async {\n    await prefs.remove(_kProcessedTxIds);\n  }\n}\n"
@@ -187,6 +234,17 @@ GREEN = {
         "lib/purchase_controller.dart": "Future<void> grant() async {\n"
         "  await markProcessed(id);\n  await writeEntitlement(e);\n}\n"
         "Future<void> writeEntitlement(E e) async {}\nFuture<void> markProcessed(String id) async {}\n"
+    },
+    "dedupe_order_record_in_enclosing_block": {
+        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
+        "  await markProcessed(id);\n  if (pro) {\n"
+        "    await writeEntitlement(e);\n    await markProcessed(otherId);\n  }\n}\n"
+    },
+    "dedupe_order_record_before_try": {
+        "lib/purchase_controller.dart": "class Purchases {\n  Future<void> grant() async {\n"
+        "    await markProcessed(id);\n    try {\n      await writeEntitlement(e);\n"
+        "    } catch (e) {\n      rethrow;\n    }\n  }\n"
+        "  Future<void> remember(String id) async {\n    await markProcessed(id);\n  }\n}\n"
     },
     "dedupe_order_already_processed": {
         "lib/purchase_controller.dart": "Future<void> grant() async {\n"
