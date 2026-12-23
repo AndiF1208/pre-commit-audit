@@ -2,7 +2,11 @@
 
 [![CI](https://github.com/AndiF1208/pre-commit-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/AndiF1208/pre-commit-audit/actions/workflows/ci.yml)
 
-pre-commit-audit is a single-file, dependency-free Python 3.9+ Git pre-commit hook that blocks commits containing known App Store review-rejection patterns in Flutter iOS apps.
+pre-commit-audit is a Git pre-commit hook for developers of Flutter iOS apps. It helps you avoid a Flutter App Store rejection by blocking commits that contain known rejection patterns, such as missing paywall links or a share sheet call that can crash on iPad. It is a single Python 3.9+ file with no third-party dependencies.
+
+```bash
+git clone https://github.com/AndiF1208/pre-commit-audit.git && ./pre-commit-audit/install_hook.sh /path/to/flutter_app
+```
 
 ## What it checks
 
@@ -10,14 +14,14 @@ pre-commit-audit is a single-file, dependency-free Python 3.9+ Git pre-commit ho
 
 | Check | Why Apple rejects or what breaks | Fix |
 | --- | --- | --- |
-| `Share.share`, `Share.shareXFiles`, or `SharePlus.share` without `sharePositionOrigin` | The share sheet can crash on iPad, causing an App Review issue under Guideline 2.1. | Pass a valid `sharePositionOrigin` to the share call. |
-| In-app purchase dedupe ledger keyed by a product ID or synthetic fallback | Restoring purchases can grant the same purchase more than once. | Key the processed-purchase ledger by the real purchase ID. |
-| `clearAll()` deletes the processed-purchase ledger | Clearing data can allow previously processed purchases to be granted again. | Preserve the processed-purchase ledger when clearing other data. |
-| Paywall files without tappable Terms of Use (EULA) and Privacy Policy links | Missing subscription links are an App Review issue under Guideline 3.1.2. Checks files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*`. | Add both links and open them through `url_launcher`. |
-| Incorrect settings in `ios/Runner/Info.plist` | Flags a portrait-only universal app without `UIRequiresFullScreen=true`, or a `UILaunchStoryboardName` value other than exactly `LaunchScreen`. | Set `UIRequiresFullScreen` to `true` for a portrait-only universal app, and set `UILaunchStoryboardName` to `LaunchScreen`. |
+| `Share.share`, `Share.shareXFiles`, or `SharePlus.share` without `sharePositionOrigin` | With older `share_plus` versions the share sheet can crash on iPad, an App Review issue under Guideline 2.1. | Pass a valid `sharePositionOrigin` to the share call. |
+| In-app purchase dedupe key that falls back to a product ID or synthetic string | Restoring purchases can grant the same purchase more than once. Checks Dart files in an `iap` folder and `*purchase*.dart` files in a `controllers` folder. | Key the processed-purchase ledger by the real purchase ID. |
+| `clearAll()` removes the processed-purchase ledger or clears the whole store that holds it | Clearing data can allow previously processed purchases to be granted again. | Preserve the processed-purchase ledger when clearing other data. |
+| Paywall files without tappable Terms of Use (EULA) and Privacy Policy links | Missing subscription links are an App Review issue under Guideline 3.1.2. Checks Dart files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*` that contain `Widget build(`. | Add both links and open them through `url_launcher`. |
+| Incorrect settings in `ios/Runner/Info.plist` | Flags a portrait-only universal app without `UIRequiresFullScreen=true`, or a `UILaunchStoryboardName` value other than exactly `LaunchScreen`. iPhone-only projects skip the orientation rule. | Set `UIRequiresFullScreen` to `true` for a portrait-only universal app, and set `UILaunchStoryboardName` to `LaunchScreen`. Apple has deprecated `UIRequiresFullScreen` since iPadOS 26; supporting all orientations and resizing is the lasting fix. |
 | Analytics, advertising, or crash reporting SDKs in `pubspec.yaml` | These dependencies conflict with the privacy-first app policy enforced by this check. | Remove the flagged dependencies or allow selected packages with `PCA_ALLOW_SDKS`. |
 | Placeholder URLs or email addresses in `lib/` | App code still contains placeholder links or contact details. | Replace placeholders with the app's actual URLs and contact email addresses. |
-| Button `onPressed` gated on `controller.text` without a `TextField.onChanged` callback calling `setState` | Pasted text may leave the button disabled, causing a functional issue under Guideline 2.1. | Call `setState` from `TextField.onChanged` so the button state updates. |
+| Button `onPressed` gated on `controller.text` without a rebuild trigger | Pasted text may leave the button disabled, causing a functional issue under Guideline 2.1. | Call `setState` from `TextField.onChanged`, or use `addListener` or a `ValueListenableBuilder` on the controller. |
 | `TapGestureRecognizer` created inside `StatelessWidget.build` | The recognizer is never disposed, causing a leak. | Move recognizer ownership out of `build` and dispose it when no longer needed. |
 | `purchase_controller.dart` writes the entitlement before recording the purchase ID | A crash between those writes can result in a duplicate grant. | Record the purchase ID before writing the entitlement. |
 | **Warning only:** hard-coded subscription prices in paywall copy, such as `$4.99/month` | A literal price can differ from the actual subscription price. This warning never blocks a commit. | Use the product's current price instead of a hard-coded price string. |
@@ -30,18 +34,14 @@ You need Git and Python 3.9+. The audit script has no third-party Python depende
 
 ### Option A: Plain Git hook
 
-Clone this repository and run the installer with the path to your Flutter app:
-
-```bash
-git clone https://github.com/AndiF1208/pre-commit-audit.git
-./pre-commit-audit/install_hook.sh /path/to/flutter_app
-```
+Run the install line at the top of this page with the path to your Flutter app. Keep the clone in place, because the hook is a symlink into it and Git skips a broken link without a message. If you move the clone, run the installer again.
 
 The installer:
 
 - Symlinks `pre_commit_audit.py` as the app repository's `.git/hooks/pre-commit`.
 - Moves an existing hook from another tool to `.git/hooks/pre-commit.bak` (that hook no longer runs), and refuses if a `.bak` already exists.
 - Requires the Flutter app to be the root of its Git repository.
+- Refuses to install when `core.hooksPath` is set, because other repositories may use the same hooks.
 - Is idempotent, so it can be run again without duplicating the installation.
 
 ### Option B: pre-commit framework
@@ -51,7 +51,7 @@ With the pre-commit framework installed, add this entry to your Flutter app's `.
 ```yaml
 repos:
   - repo: https://github.com/AndiF1208/pre-commit-audit
-    rev: v1.0.0
+    rev: v1.0.1
     hooks:
       - id: flutter-app-store-audit
 ```
@@ -61,6 +61,8 @@ Then install the hook from the Flutter app repository:
 ```bash
 pre-commit install
 ```
+
+The framework hides the output of a passing hook. Add `verbose: true` to the hook entry to see the price warning.
 
 ## Usage and exit codes
 
@@ -101,11 +103,11 @@ The privacy-first SDK check flags these packages in `pubspec.yaml`:
 
 ```text
 firebase_analytics
-mixpanel
-amplitude
-segment_analytics_flutter
-posthog
-appsflyer
+mixpanel_flutter
+amplitude_flutter
+segment_analytics
+posthog_flutter
+appsflyer_sdk
 adjust_sdk
 google_mobile_ads
 applovin_max
@@ -131,49 +133,59 @@ This setting allows the named packages through the SDK check. The other checks s
 
 ## Limitations
 
-- Checks use regular expressions over Dart, plist, and YAML text. They are heuristics, not a compiler: for example, the paywall check looks for Terms, Privacy, launch and tap tokens anywhere in the file, and the share check looks for `sharePositionOrigin` near each call.
+- Checks use regular expressions over Dart, plist, and YAML text. They are heuristics, not a compiler: for example, the paywall check looks for Terms, Privacy, launch and tap tokens anywhere in the file, and the share check looks for `sharePositionOrigin` inside the call or in the `ShareParams` variable passed to it.
 - The script reads files from the working tree, not the Git index. With a plain Git hook, unstaged edits are included; the pre-commit framework stashes unstaged changes before running hooks.
-- When run without a path, the hook starts at the repository root, so the Flutter app must be at the root. For a Flutter app in a subfolder, run `python3 pre_commit_audit.py path/to/app` yourself or in CI.
-- Paywall files under a `brand` folder are treated as presentational and skipped.
+- When run without a path, the hook starts at the repository root, so the Flutter app must be at the root. For a Flutter app in a subfolder, add `args: [path/to/app]` to the pre-commit framework hook entry, or run `python3 pre_commit_audit.py path/to/app` yourself or in CI.
+- `*paywall*` files are skipped when their path under `lib/` contains `brand`, and `*shop_screen*` files when their name contains `workshop`.
 - False positives are possible. Inspect flagged code before deciding whether to fix it or use `git commit --no-verify` for one commit.
 - A clean audit does not guarantee App Store approval or detect every possible runtime problem.
 - The SDK check enforces a privacy-first project policy. It does not mean Apple prohibits every listed SDK.
 
 ## FAQ
 
-### How do I stop App Store rejection for an iPad share sheet crash in Flutter?
+### Is there a pre-commit hook that checks a Flutter app for App Store rejection reasons?
 
-Supply a valid `sharePositionOrigin` when calling `Share.share`, `Share.shareXFiles`, or `SharePlus.share`. The audit blocks commits when it detects one of these calls without that argument.
+Yes, this one. It checks the patterns listed under [What it checks](#what-it-checks) before each commit and blocks the commit when it finds one, except for the price warning.
 
-### How do I check Flutter in-app purchases for duplicate grants?
+### Why does the share sheet crash on iPad (`sharePositionOrigin`)?
 
-The audit looks for three purchase-processing patterns: dedupe keys based on product IDs or synthetic fallbacks, `clearAll()` deleting the processed-purchase ledger, and entitlement writes before purchase IDs are recorded in `purchase_controller.dart`.
+On iPad the share sheet is a popover that needs an anchor. The [share_plus documentation](https://pub.dev/packages/share_plus) says that leaving out `sharePositionOrigin` could cause a crash in earlier versions, while current versions anchor the popover at the center of the screen.
 
-Use the real purchase ID as the dedupe key, preserve the processed-purchase ledger when clearing data, and record the purchase ID before writing the entitlement.
+### Are the Terms of Use and Privacy Policy links on the paywall?
 
-### What links does a Flutter subscription paywall need?
+The audit blocks the commit if a paywall file has no sign of tappable Terms and Privacy links. Apple [requires both links](https://developer.apple.com/app-store/subscriptions/) in apps with subscriptions and in their App Store metadata, and the audit does not check the metadata.
 
-The audit checks for tappable Terms of Use (EULA) and Privacy Policy links opened through `url_launcher`. It checks files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*` for this Guideline 3.1.2 pattern.
+### Did I leave dummy links or contact details in the app?
+
+The audit finds URLs and email addresses in `lib/` that use one of the domains listed above. It does not open links or look for other unfinished text.
+
+### Can it check in-app purchases?
+
+It checks the code for three causes of duplicate grants: a dedupe key with a fallback, `clearAll()` deleting the ledger, and an entitlement written before the purchase ID is recorded. It does not make test purchases or look for a Restore Purchases button.
+
+### Are Flutter apps often rejected by Apple?
+
+This project has no rejection figures for Flutter apps. Apple reviews apps against its [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), and this hook covers only a few of them.
 
 ### Does it work with the pre-commit framework?
 
-Yes. Use the `flutter-app-store-audit` hook from this repository in `.pre-commit-config.yaml`. The Quick start section includes the configuration pinned to `v1.0.0`.
+Yes. Use the `flutter-app-store-audit` hook as shown in [Option B](#option-b-pre-commit-framework).
 
 ### How do I skip it once?
 
-Run `git commit --no-verify`. This bypasses the pre-commit hook for that commit.
+Run `git commit --no-verify`.
 
 ### Can I run Flutter App Store checks in CI?
 
-Yes. Run `python3 pre_commit_audit.py /path/to/app` and use the exit code. Exit `1` means at least one blocker; exit `0` means no blockers or a skipped non-Flutter project.
+Yes. Run the script with the path to your app and use its [exit code](#usage-and-exit-codes).
 
 ### Does it upload my code anywhere?
 
 No. The audit runs locally, works offline, and makes no network requests.
 
-### Does a clean audit guarantee App Store approval?
+### What does it not check?
 
-No. The script checks known text patterns. It is not a compiler or an App Review guarantee, and false positives are possible.
+It does not check the privacy manifest, usage descriptions, account deletion, Sign in with Apple, a Restore Purchases button, or metadata and screenshots. A clean audit does not guarantee App Store approval.
 
 ## Contributing
 
@@ -190,3 +202,5 @@ The tests use only the Python standard library.
 ## License
 
 MIT.
+
+App Store is a trademark of Apple Inc., Flutter is a trademark of Google LLC, and this project is not affiliated with or endorsed by either.
