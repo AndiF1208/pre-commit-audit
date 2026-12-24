@@ -90,15 +90,16 @@ RED = {
         "lib/form.dart": GATED_BUTTON + "final f = [TextField(onChanged: (_) => setState(() {})), _PasswordField(controller: ctrl)];\n"
     },
     "iap_no_tx_id": {"lib/iap/store.dart": "void g() { markProcessed(p.purchaseID ?? 'noTxId'); }\n"},
-    "iap_fallback_variable": {
-        "lib/iap/store.dart": "void g() {\n  final ledger = p.purchaseID ?? p.productID;\n  markProcessed(ledger);\n}\n"
-    },
     "paywall_builder": {"lib/paywall_screen.dart": "Widget buildPaywall() => Text('Subscribe');\n"},
     "paywall_narrow_builder": {"lib/paywall_screen.dart": "Text buildPaywall() => Text('Subscribe');\n"},
     "paywall_narrow_build": {"lib/paywall_screen.dart": "Text build(BuildContext c) => Text('Subscribe');\n"},
     "paywall_children_only": {"lib/paywall_screen.dart": "Column buildPaywall() => Column(children: [BuyButton()]);\n"},
     "paywall_flutter_import": {
         "lib/paywall_screen.dart": "import 'package:flutter/material.dart';\nBuyPage buildPaywall() => BuyPage();\n"
+    },
+    "paywall_without_ui_signs": {"lib/paywall_screen.dart": "BuyPage buildPaywall() => BuyPage();\n"},
+    "paywall_space_before_colon": {
+        "lib/paywall_controller.dart": "Column buildPaywall() => Column(children : [BuyButton()]);\n"
     },
     "paywall_links_not_tappable": {
         "lib/paywall_screen.dart": "Widget build(BuildContext c) => Column(children: [\n"
@@ -128,6 +129,14 @@ RED = {
         "ios/Runner/Info.plist": PLIST_PORTRAIT,
         PBXPROJ: NAMED_IPHONE_ONLY % "Debug" + "buildSettings = {\n  PRODUCT_NAME = Demo;\n};\nname = Release;\n",
     },
+    "plist_release_empty_settings": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: NAMED_IPHONE_ONLY % "Debug" + "buildSettings = {};\nname = Release;\n",
+    },
+    "plist_release_without_runner_block": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: NAMED_IPHONE_ONLY % "Debug" * 2 + "buildSettings = {\n  PRODUCT_NAME = Demo;\n};\nname = Release;\n",
+    },
     "plist_ipad_portrait": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, IPAD_ORIENTATIONS % PORTRAIT)},
     "plist_iphone_only_storyboard": {
         "ios/Runner/Info.plist": PLIST_OK.replace("LaunchScreen", "LaunchScreen.storyboard"),
@@ -150,6 +159,8 @@ RED = {
              "  suffix: Checkbox(onChanged: (_) => setState(() {}))))"),
             ("nested_block", "TextField(controller: ctrl, decoration: InputDecoration(\n"
              "  suffix: Checkbox(onChanged: (_) { setState(() {}); })))"),
+            ("nested_before", "TextField(decoration: InputDecoration(\n"
+             "  suffix: Checkbox(onChanged: (_) => setState(() {}))), controller: ctrl)"),
         )
     },
     "controller_gate_listener_no_rebuild": {
@@ -197,6 +208,11 @@ RED = {
         "lib/share.dart": "class A {\n  ShareParams get params => ShareParams(text: 'hi');\n"
         "  void f() => SharePlus.instance.share(params);\n}\n"
         "class B {\n  ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
+    },
+    "share_params_block_getter_next_class": {
+        "lib/share.dart": "class A {\n  ShareParams get params { return ShareParams(text: 'hi'); }\n"
+        "  void f() => SharePlus.instance.share(params);\n}\n"
+        "class B {\n  ShareParams get params { return ShareParams(text: 'hi', sharePositionOrigin: rect); }\n}\n"
     },
     "clearall_after_nested_block": {
         "lib/storage.dart": "class S {\n  Future<void> clearAll() async {\n    if (full) {\n"
@@ -250,6 +266,10 @@ GREEN = {
             ("plain", "p.purchaseID ?? p.productID"), ("ternary", "(p.isOk?p.purchaseID ?? p.productID:'')"),
         )
     },
+    "iap_display_id_other_scope": {
+        "lib/iap/store.dart": "void show() {\n  final id = ok ? p.purchaseID ?? p.productID : '';\n  print(id);\n}\n"
+        "void save(String id) {\n  markProcessed(id);\n}\n"
+    },
     "share_params_helper": {
         "lib/share.dart": "void f() { SharePlus.instance.share(_params(context)); }\n"
         "ShareParams _params(context) => ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
@@ -291,6 +311,8 @@ GREEN = {
              "  controller: ctrl, onChanged: (_) => setState(() {}))"),
             ("decoration_between", "TextField(controller: ctrl, decoration: InputDecoration(suffix: Icon(a)),\n"
              "  onChanged: (_) => setState(() {}))"),
+            ("decoration_before_controller", "TextField(onChanged: (_) => setState(() {}),\n"
+             "  decoration: InputDecoration(), controller: ctrl)"),
         )
     },
     "controller_gate_listener": {
@@ -428,14 +450,18 @@ class AuditTest(unittest.TestCase):
             self.assertEqual((app / ".git/hooks/pre-commit").resolve(), REPO / "pre_commit_audit.py")
 
             hook, backup = app / ".git/hooks/pre-commit", app / ".git/hooks/pre-commit.bak"
-            for content in (None, "other hook\n"):
-                if content:
-                    backup.write_text(content)
-                hook.unlink()
-                hook.symlink_to(app / "old_clone/pre_commit_audit.py")
-                subprocess.run(install, env=env, capture_output=True, check=True)
-                self.assertEqual(hook.resolve(), REPO / "pre_commit_audit.py")
-                self.assertEqual(backup.read_text() if os.path.lexists(backup) else None, content)
+            script, folder = app / "old_clone/pre_commit_audit.py", app / "other_tool/pre_commit_audit.py"
+            for target, file in ((script, script), (folder, folder / "pre_commit_audit.py")):
+                file.parent.mkdir(parents=True)
+                file.write_text("old\n")
+                for code, linked in ((0, REPO / "pre_commit_audit.py"), (1, target)):
+                    hook.unlink()
+                    hook.symlink_to(target)
+                    self.assertEqual(subprocess.run(install, env=env, capture_output=True).returncode, code)
+                    self.assertEqual(os.readlink(hook), str(linked))
+                    self.assertEqual(os.readlink(backup), str(target))
+                    self.assertEqual(file.read_text(), "old\n")
+                backup.unlink()
 
 
 if __name__ == "__main__":

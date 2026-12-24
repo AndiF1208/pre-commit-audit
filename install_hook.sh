@@ -22,7 +22,7 @@ if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then
   echo "Already installed: $dest"
   exit 0
 fi
-if [[ ( -e "$dest" || -L "$dest" ) && "$(readlink "$dest")" != */pre_commit_audit.py ]]; then
+if [ -e "$dest" ] || [ -L "$dest" ]; then
   [ ! -e "$dest.bak" ] && [ ! -L "$dest.bak" ] || {
     echo "Refusing: $dest and $dest.bak both exist. Move one of them first." >&2
     exit 1
@@ -32,5 +32,5 @@ if [[ ( -e "$dest" || -L "$dest" ) && "$(readlink "$dest")" != */pre_commit_audi
 fi
 
 chmod +x "$src"
-ln -sf "$src" "$dest"
+ln -s "$src" "$dest"
 echo "Installed: $dest -> $src"

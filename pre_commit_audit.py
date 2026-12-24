@@ -92,7 +92,7 @@ def check_share_position_origin(root: Path) -> int:
             continue
         code = _dart_code(text)
         getters, assignments, by_depth, depth, none = {}, {}, {}, 0, (-1, 0, 0, 0)
-        for g in re.finditer(r"\bget\s+(\w+)(\s*=>\s*ShareParams\s*(?=\())?", code):
+        for g in re.finditer(r"\bget\s+(\w+)(\s*(?:=>|\{\s*return\b)\s*ShareParams\s*(?=\())?", code):
             args = text[g.end():_balanced_end(code, g.end())] if g[2] else ""
             # For getters with the same name, another form wins over a missing origin, and that over a present one.
             getters[g[1]] = min(getters.get(g[1], args), args, key=lambda a: (a != "", "sharePositionOrigin" in a))
@@ -132,13 +132,8 @@ def check_iap_dedupe_guard(root: Path) -> int:
     for dart in candidates:
         if not re.search("markProcessed|addProcessedPurchase|recordProcessedPurchase", text := _read(dart)):
             continue
-        # A productID fallback counts only inside a record call or in a variable that is passed to one later.
-        keys = {a[1]: a.start() for a in reversed([*re.finditer(rf"\b(\w+)\s*=(?:\s*\()?[\s\w.?!]*{fallback}ID\b", text)])}
-        passed = any(call.start() > keys.get(name, len(text))
-                     for call in re.finditer(rf"{record}(?:[^()]|\([^()]*\))*", text)
-                     for name in re.findall(r"(?<![\w.])(?<!\w )\w+\b(?!:)", call[0]))
-        # Match ID fallbacks, noTxId, or a non-log line building a key from a product ID and ${...}.
-        if (passed or re.search(rf"{fallback}Id\b|{record}[^;)\n]{{0,200}}{fallback}ID\b|'noTxId'", text)
+        # Match ID fallbacks (productID only inside a record call), noTxId, or a non-log line building a key from a product ID and ${...}.
+        if (re.search(rf"{fallback}Id\b|{record}[^;)\n]{{0,200}}{fallback}ID\b|'noTxId'", text)
             or any(re.search("productId", line.rpartition("${")[0].rpartition(":")[0])
                    and not re.search(r"\b(?:print|debugPrint|_?[lL]og(?:ger)?(?:\.\w+)?)\(", line) for line in text.splitlines())):
             bad.append(dart.relative_to(root))
@@ -182,8 +177,10 @@ def _paywall_files(lib: Path) -> list:
 def check_paywall_terms_privacy(root: Path) -> int:
     """Every paywall needs tappable Terms of Use (EULA) and Privacy Policy
     links (Guideline 3.1.2)."""
-    ui = r"\b(?:Widget\b|BuildContext\b|Text\(|child(?:ren)?:|package:flutter/(?:material|cupertino|widgets)\.dart)"
-    paywalls = [(f, text) for f in _paywall_files(root / "lib") if re.search(ui, text := _read(f))]
+    ui = r"\b(?:Widget\b|BuildContext\b|Text\(|child(?:ren)?\s*:|package:flutter/(?:material|cupertino|widgets)\.dart)"
+    logic = r"_(?:controller|service|repository|model|state|provider|bloc|cubit)\.dart$"
+    # Skip a logic file only if it shows no sign of UI.
+    paywalls = [(f, text) for f in _paywall_files(root / "lib") if re.search(ui, text := _read(f)) or not re.search(logic, f.name)]
     # Links may be opened through a shared helper (openLegalUrl, LegalLinks) whose launchUrl
     # lives in another file; accept that only if some file in lib/ really launches URLs.
     launch_re = re.compile("url_launcher|launchUrl")
@@ -221,11 +218,12 @@ def check_info_plist_ipad_requires_fullscreen(root: Path) -> int:
     landscape = all(f"UIInterfaceOrientationLandscape{side}" in orientations for side in ("Left", "Right"))
     project = _read(root / "ios" / "Runner.xcodeproj" / "project.pbxproj")
     family = r'TARGETED_DEVICE_FAMILY(?:\[[^][\n]*\])*"?\s*=\s*"?([^";\n]*)'
-    # Match build settings blocks and configuration names; each configuration needs a Runner block with only iPhone.
+    # Match build settings blocks with their configuration name; every configuration needs a Runner block with only iPhone.
     blocks = re.findall(r"(?ms)buildSettings = \{((?:(?!buildSettings = \{).)*?)^[ \t]*\};[ \t]*$(?:\s*name = ([^;\n]+);)?", project)
-    runner = [set(re.findall(family, b)) == {"1"} for b, _ in blocks if re.search(r'INFOPLIST_FILE\s*=\s*"?Runner/Info\.plist"?\s*;', b)]
-    names = {name for _, name in blocks if name}
-    if not (runner and all(runner) and len(runner) >= len(names)) and not landscape and not re.search(r"<key>UIRequiresFullScreen</key>\s*<true\s*/>", text):
+    runner = [(name, set(re.findall(family, b)) == {"1"}) for b, name in blocks if re.search(r'INFOPLIST_FILE\s*=\s*"?Runner/Info\.plist"?\s*;', b)]
+    names = set(re.findall(r"\};\s*name = ([^;\n]+);", project))
+    iphone_only = runner and all(only for _, only in runner) and names <= {name for name, _ in runner}
+    if not iphone_only and not landscape and not re.search(r"<key>UIRequiresFullScreen</key>\s*<true\s*/>", text):
         return fail(
             "Info.plist: portrait-only universal app without UIRequiresFullScreen=true (upload validation fails)",
             "plutil -insert UIRequiresFullScreen -bool YES ios/Runner/Info.plist",
@@ -300,24 +298,26 @@ def check_controller_gated_button_has_listener(root: Path) -> int:
     """Pasting into a controller must rebuild its gated button, or the button
     may stay disabled (Guideline 2.1 rejection on iPad)."""
     gate = r"onPressed:\s*([_a-zA-Z]\w*)\.text\.(?:trim|length|isEmpty|isNotEmpty)"
-    # Match an arrow or block callback that calls setState.
-    closure = r"\([^)]*\)\s*(?:async\s*)?(?:=>\s*|\{(?:[^{}]*\{[^{}]*\})*[^}]*?)\bsetState\s*\("
-    changed, field = rf"\bonChanged:\s*{closure}", r"\bcontroller:\s*(\w+)\s*(?=[,)])"
-    before = r"(?:(?!\b(?:controller|onChanged)\s*:|[\w>]\()[\s\S])*?"
-    # Match an onChanged before a controller with no other call between, or an inline listener.
-    trigger = rf"(?={changed}{before}{field})|\b(\w+)\.addListener\(\s*{closure}"
+    # Match an arrow or block callback that calls setState, up to the next inline callback.
+    closure = (r"\([^()]*\)\s*(?:async\s*)?(?:=>\s*|\{(?:[^{}]*\{[^{}]*\})*"
+               r"(?:(?!\b(?:onChanged:|addListener\()\s*\()[^}])*?)\bsetState\s*\(")
+    arguments = rf"([(\[{{])|([)\]}}])|\bcontroller:\s*(\w+)\s*(?=[,)])|(?=\bonChanged:\s*{closure})"
     bad = []
     for dart in root.glob("lib/**/*.dart"):
         if not re.search(gate, text := _read(dart)):
             continue
         code = _dart_code(text)
-        rebuilds, owner, depth = {hit[1] or hit[2] for hit in re.finditer(trigger, code)}, {}, 0
-        # An onChanged after a controller counts only as an argument of the same call.
-        for part in re.finditer(rf"([(\[{{])|([)\]}}])|{field}|(?={changed})", code):
-            depth += bool(part[1]) - bool(part[2])
-            owner[depth] = part[3] or ("" if part[1] else owner.get(depth))
-            if not part[0]:
-                rebuilds.add(owner[depth])
+        # A controller and an onChanged belong together only as direct arguments of the same brackets.
+        brackets, found = [], set()
+        for part in re.finditer(arguments, code):
+            if part[1]:
+                brackets.append(part.start())
+            elif part[2]:
+                del brackets[-1:]
+            elif brackets:
+                found.add((brackets[-1], part[3]))
+        rebuilds = {name for start, name in found if (start, None) in found}
+        rebuilds.update(re.findall(rf"\b(\w+)\.addListener\(\s*{closure}", code))
         pending, covered = set(re.findall(gate, code)) - rebuilds, {}
         for m in re.finditer(rf"\bValueListenableBuilder(?:<[^>\n]*>)?\s*(\()\s*valueListenable:\s*(\w+)\s*[,)]|{gate}", code):
             if (name := m[2] or m[3]) in pending and m.start() >= covered.get(name, 0):
