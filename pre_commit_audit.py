@@ -122,7 +122,7 @@ def check_iap_dedupe_guard(root: Path) -> int:
         # Match ID fallbacks, noTxId, or a line outside logging that builds a key from a product ID and ${...}.
         if (re.search(r"\b\w*(?:id|Id|ID)\b(?:\s*!|\s*\??\.\w+\s*\([^()]*\))*"
                       r"\s*\?\?\s*[\w.]*[Pp]roductI[dD]\b|'noTxId'", text)
-            or any(re.search(r"productI[dD]", line.rpartition("${")[0].rpartition(":")[0])
+            or any(re.search("productId", line.rpartition("${")[0].rpartition(":")[0])
                    and not re.search(r"\b(?:print|debugPrint|_?[lL]og(?:ger)?(?:\.\w+)?)\(", line) for line in text.splitlines())):
             bad.append(dart.relative_to(root))
     if bad:

@@ -162,6 +162,14 @@ GREEN = {
         "lib/iap/store.dart": "void g() {\n  debugPrint('productID: ${p.productID} ok: ${ok ? 1 : 0}');\n"
         "  markProcessed(p.purchaseID!);\n}\n"
     },
+    "iap_log_wrapped": {
+        "lib/iap/store.dart": "void g() {\n  debugPrint(\n    'productID: ${p.productID}',\n  );\n"
+        "  markProcessed(p.purchaseID!);\n}\n"
+    },
+    "iap_error_text": {
+        "lib/iap/store.dart": "void g() {\n  showError('Purchase of ${purchase.productID} failed: ${purchase.error}');\n"
+        "  markProcessed(purchase.purchaseID!);\n}\n"
+    },
     "iap_display_title": {
         "lib/iap/store.dart": "void g() {\n  final label = title ?? p.productId;\n"
         "  markProcessed(p.purchaseID!);\n}\n"
