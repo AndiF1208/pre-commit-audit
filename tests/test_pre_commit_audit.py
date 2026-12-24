@@ -24,6 +24,7 @@ IPAD_ORIENTATIONS = "<key>UISupportedInterfaceOrientations~ipad</key><array>%s</
 
 PBXPROJ = "ios/Runner.xcodeproj/project.pbxproj"
 IPHONE_ONLY = "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n  TARGETED_DEVICE_FAMILY = 1;\n};\n" * 2
+NAMED_IPHONE_ONLY = "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n  TARGETED_DEVICE_FAMILY = 1;\n};\nname = %s;\n"
 RUNNER_PROJECT = """buildSettings = {
   INFOPLIST_FILE = Runner/Info.plist;
   HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/**";
@@ -89,9 +90,16 @@ RED = {
         "lib/form.dart": GATED_BUTTON + "final f = [TextField(onChanged: (_) => setState(() {})), _PasswordField(controller: ctrl)];\n"
     },
     "iap_no_tx_id": {"lib/iap/store.dart": "void g() { markProcessed(p.purchaseID ?? 'noTxId'); }\n"},
+    "iap_fallback_variable": {
+        "lib/iap/store.dart": "void g() {\n  final ledger = p.purchaseID ?? p.productID;\n  markProcessed(ledger);\n}\n"
+    },
     "paywall_builder": {"lib/paywall_screen.dart": "Widget buildPaywall() => Text('Subscribe');\n"},
     "paywall_narrow_builder": {"lib/paywall_screen.dart": "Text buildPaywall() => Text('Subscribe');\n"},
     "paywall_narrow_build": {"lib/paywall_screen.dart": "Text build(BuildContext c) => Text('Subscribe');\n"},
+    "paywall_children_only": {"lib/paywall_screen.dart": "Column buildPaywall() => Column(children: [BuyButton()]);\n"},
+    "paywall_flutter_import": {
+        "lib/paywall_screen.dart": "import 'package:flutter/material.dart';\nBuyPage buildPaywall() => BuyPage();\n"
+    },
     "paywall_links_not_tappable": {
         "lib/paywall_screen.dart": "Widget build(BuildContext c) => Column(children: [\n"
         "  Text('Terms and Privacy'),\n  IconButton(onPressed: () => launchUrl(home), icon: icon),\n]);\n"
@@ -116,6 +124,10 @@ RED = {
         PBXPROJ: "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n};\n"
         "buildSettings = {\n  TARGETED_DEVICE_FAMILY = 1;\n};\n",
     },
+    "plist_release_inherits_settings": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: NAMED_IPHONE_ONLY % "Debug" + "buildSettings = {\n  PRODUCT_NAME = Demo;\n};\nname = Release;\n",
+    },
     "plist_ipad_portrait": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, IPAD_ORIENTATIONS % PORTRAIT)},
     "plist_iphone_only_storyboard": {
         "ios/Runner/Info.plist": PLIST_OK.replace("LaunchScreen", "LaunchScreen.storyboard"),
@@ -134,11 +146,19 @@ RED = {
             ("arrow", "TextField(controller: ctrl), Checkbox(onChanged: (_) => setState(() {}))"),
             ("after_comma", "TextField(controller: ctrl, maxLines: 1), Checkbox(onChanged: (_) => setState(() {}))"),
             ("block", "TextField(controller: ctrl, maxLines: 1), Checkbox(onChanged: (_) { setState(() {}); })"),
+            ("nested_arrow", "TextField(controller: ctrl, decoration: InputDecoration(\n"
+             "  suffix: Checkbox(onChanged: (_) => setState(() {}))))"),
+            ("nested_block", "TextField(controller: ctrl, decoration: InputDecoration(\n"
+             "  suffix: Checkbox(onChanged: (_) { setState(() {}); })))"),
         )
     },
     "controller_gate_listener_no_rebuild": {
         "lib/form.dart": GATED_BUTTON + "void initState() => ctrl.addListener(() => save());\n"
     },
+    "controller_gate_nested_comment": {
+        "lib/form.dart": GATED_BUTTON + "/* a /* b /* c */ */ ctrl.addListener(() => setState(() {})); */\n"
+    },
+    "controller_gate_open_comment": {"lib/form.dart": GATED_BUTTON + "/* ctrl.addListener(() => setState(() {}));\n"},
     "controller_gate_unrelated_builder": {
         "lib/form.dart": GATED_BUTTON + "final f = ValueListenableBuilder(valueListenable: ctrl, builder: buildText);\n"
     },
@@ -164,10 +184,19 @@ RED = {
         "      final params = ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
         "    }\n    SharePlus.instance.share(params);\n  }\n}\n"
     },
+    "share_params_for_loop": {
+        "lib/share.dart": "void f() {\n  for (var params = ShareParams(text: 'hi', sharePositionOrigin: rect); a;) {\n"
+        "    log(params);\n  }\n  SharePlus.instance.share(params);\n}\n"
+    },
     "share_params_getter_other_class": {
         "lib/share.dart": "class A {\n  ShareParams get params => ShareParams(text: 'hi');\n"
         "  void f() => SharePlus.instance.share(params);\n}\n" + "\n" * 1500
         + "class B {\n  ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
+    },
+    "share_params_getter_next_class": {
+        "lib/share.dart": "class A {\n  ShareParams get params => ShareParams(text: 'hi');\n"
+        "  void f() => SharePlus.instance.share(params);\n}\n"
+        "class B {\n  ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
     },
     "clearall_after_nested_block": {
         "lib/storage.dart": "class S {\n  Future<void> clearAll() async {\n    if (full) {\n"
@@ -213,6 +242,14 @@ GREEN = {
         "lib/iap/store.dart": "void g() {\n  final label = p.purchaseID ?? p.productID;\n"
         "  markProcessed(p.purchaseID!);\n}\n"
     },
+    **{
+        f"iap_display_id_{name}": {
+            "lib/iap/store.dart": f"void g() {{\n  final displayId = {expr};\n  markProcessed(p.purchaseID!);\n}}\n"
+        }
+        for name, expr in (
+            ("plain", "p.purchaseID ?? p.productID"), ("ternary", "(p.isOk?p.purchaseID ?? p.productID:'')"),
+        )
+    },
     "share_params_helper": {
         "lib/share.dart": "void f() { SharePlus.instance.share(_params(context)); }\n"
         "ShareParams _params(context) => ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
@@ -230,6 +267,11 @@ GREEN = {
     },
     "paywall_without_widget": {"lib/paywall_controller.dart": "class PaywallController {}\n"},
     "plist_iphone_only": {"ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: IPHONE_ONLY},
+    "plist_iphone_only_named": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: "".join(NAMED_IPHONE_ONLY % n + f"buildSettings = {{\n  PRODUCT_NAME = Demo;\n}};\nname = {n};\n"
+                         for n in ("Debug", "Release", "Profile")),
+    },
     "plist_runner_iphone_override": {
         "ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: RUNNER_PROJECT % ("1", '"1,2"'),
     },
@@ -247,6 +289,8 @@ GREEN = {
             ("block_before", "TextField(onChanged: (v) { setState(() {}); }, controller: ctrl)"),
             ("parenthesis_in_hint", "TextField(decoration: InputDecoration(hintText: ')'),\n"
              "  controller: ctrl, onChanged: (_) => setState(() {}))"),
+            ("decoration_between", "TextField(controller: ctrl, decoration: InputDecoration(suffix: Icon(a)),\n"
+             "  onChanged: (_) => setState(() {}))"),
         )
     },
     "controller_gate_listener": {
@@ -263,6 +307,9 @@ GREEN = {
     "share_nested_comment": {
         "lib/share.dart": "void f() { Share.share('hi', /* a /* b */ ) */ sharePositionOrigin: rect); }\n"
     },
+    "share_deeply_nested_comment": {
+        "lib/share.dart": "void f() { Share.share('hi', /* a /* b /* c */ */ ) */ sharePositionOrigin: rect); }\n"
+    },
     "share_triple_quotes": {"lib/share.dart": 'void f() { Share.share("""hi\n)\nthere""", sharePositionOrigin: rect); }\n'},
     "share_params_variable": {
         "lib/share.dart": "void f() {\n  final params = ShareParams(text: text(), sharePositionOrigin: rect);\n"
@@ -270,6 +317,11 @@ GREEN = {
     },
     "share_params_getter": {
         "lib/share.dart": SHARE_PARAMS_CALL + "ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
+    },
+    "share_params_getters_with_origin": {
+        "lib/share.dart": "class A {\n  ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
+        "  void f() => SharePlus.instance.share(params);\n}\n" + "\n" * 1500
+        + "class B {\n  ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
     },
     "clearall_unrelated_store": {
         "lib/storage.dart": "const ledger = 'processed_tx_ids';\n"
@@ -374,6 +426,16 @@ class AuditTest(unittest.TestCase):
             subprocess.run(["git", "-C", d, "config", "--unset", "core.hooksPath"], env=env, check=True)
             subprocess.run(install, env=env, capture_output=True, check=True)
             self.assertEqual((app / ".git/hooks/pre-commit").resolve(), REPO / "pre_commit_audit.py")
+
+            hook, backup = app / ".git/hooks/pre-commit", app / ".git/hooks/pre-commit.bak"
+            for content in (None, "other hook\n"):
+                if content:
+                    backup.write_text(content)
+                hook.unlink()
+                hook.symlink_to(app / "old_clone/pre_commit_audit.py")
+                subprocess.run(install, env=env, capture_output=True, check=True)
+                self.assertEqual(hook.resolve(), REPO / "pre_commit_audit.py")
+                self.assertEqual(backup.read_text() if os.path.lexists(backup) else None, content)
 
 
 if __name__ == "__main__":
