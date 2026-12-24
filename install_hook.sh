@@ -22,9 +22,7 @@ if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then
   echo "Already installed: $dest"
   exit 0
 fi
-if [ -L "$dest" ] && [[ "$(readlink "$dest")" == */pre_commit_audit.py ]]; then
-  echo "Replacing the link to another clone: $(readlink "$dest")"
-elif [ -e "$dest" ] || [ -L "$dest" ]; then
+if [[ ( -e "$dest" || -L "$dest" ) && "$(readlink "$dest")" != */pre_commit_audit.py ]]; then
   [ ! -e "$dest.bak" ] && [ ! -L "$dest.bak" ] || {
     echo "Refusing: $dest and $dest.bak both exist. Move one of them first." >&2
     exit 1
