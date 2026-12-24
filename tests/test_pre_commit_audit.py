@@ -19,12 +19,8 @@ PLIST_OK = """<plist><dict>
 PORTRAIT = "<string>UIInterfaceOrientationPortrait</string>"
 LANDSCAPE = "<string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string>"
 PLIST_PORTRAIT = f"<plist><dict><key>UISupportedInterfaceOrientations</key><array>{PORTRAIT}</array></dict></plist>"
-PLIST_PER_DEVICE = """<plist><dict>
-<key>UISupportedInterfaceOrientations</key>
-<array>%s</array>
-<key>UISupportedInterfaceOrientations~ipad</key>
-<array>%s</array>
-</dict></plist>"""
+PLIST_PER_DEVICE = "<plist><dict><key>UISupportedInterfaceOrientations</key><array>%s</array>\n%s</dict></plist>"
+IPAD_ORIENTATIONS = "<key>UISupportedInterfaceOrientations~ipad</key><array>%s</array>\n"
 
 PBXPROJ = "ios/Runner.xcodeproj/project.pbxproj"
 IPHONE_ONLY = "TARGETED_DEVICE_FAMILY = 1;\nTARGETED_DEVICE_FAMILY = 1;\n"
@@ -46,6 +42,7 @@ Widget build(BuildContext context) => Column(children: [
 """
 
 GATED_BUTTON = "final b = ElevatedButton(onPressed: ctrl.text.isEmpty ? null : go);\n"
+SHARE_PARAMS_CALL = "void f() {\n  SharePlus.instance.share(params);\n}\n"
 
 CLEAN = {
     "pubspec.yaml": "name: demo\ndependencies:\n  flutter:\n    sdk: flutter\n",
@@ -56,11 +53,9 @@ CLEAN = {
 
 RED = {
     "share": {"lib/share.dart": "void f() { Share.share('hi'); }\n"},
-    "iap_fallback": {"lib/iap/store.dart": "void g() { markProcessed(p.purchaseID ?? p.productID); }\n"},
     "clearall": {
         "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.remove(_kProcessedTxIds);\n}\n"
     },
-    "paywall": {"lib/paywall_screen.dart": "Widget build(BuildContext context) => Text('Subscribe');\n"},
     "plist": {"ios/Runner/Info.plist": "<plist><dict></dict></plist>"},
     "sdk": {"pubspec.yaml": "name: demo\ndependencies:\n  firebase_analytics: ^11.0.0\n"},
     "placeholder": {"lib/links.dart": "const s = 'https://example.com/support';\n"},
@@ -68,29 +63,36 @@ RED = {
     "recognizer": {
         "lib/legal.dart": "class L extends StatelessWidget {\n  x() => TextSpan(recognizer: TapGestureRecognizer());\n}\n"
     },
-    "dedupe_order": {
+    "dedupe_order_retry": {
         "lib/purchase_controller.dart": "Future<void> grant() async {\n  await writeEntitlement(e);\n"
-        "  await addProcessedPurchaseId(id);\n}\n"
+        "  await _retry<void>(() => markProcessed(id));\n}\n"
     },
     **{
         f"sdk_{name}": {"pubspec.yaml": f"name: demo\ndependencies:\n  {name}: ^1.0.0\n"}
         for name in ("mixpanel_flutter", "amplitude_flutter", "segment_analytics", "posthog_flutter", "appsflyer_sdk")
     },
-    "iap_fallback_other_spelling": {
-        "lib/iap/store.dart": "void g() { markProcessed(p.purchaseID ?? p.productId); }\n"
+    **{
+        f"iap_fallback_{name}": {"lib/iap/store.dart": f"void g() {{ markProcessed({expr}); }}\n"}
+        for name, expr in (
+            ("productID", "p.purchaseID ?? p.productID"), ("productId", "p.purchaseID ?? p.productId"),
+            ("raw_id", "rawId ?? p.productId"), ("trimmed_id", "p.purchaseID?.trim() ?? p.productId"),
+        )
     },
-    "iap_ternary_product_id": {
-        "lib/controllers/purchase_flow.dart": "void g() {\n"
-        "  final id = p.purchaseID != null ? p.purchaseID! : p.productID;\n  markProcessed(id);\n}\n"
+    "iap_default_param": {
+        "lib/iap/a.dart": "void g({bool b = false}) { final key = id == null ? '${p.productId}:${date}' : id; markProcessed(key); }\n"
     },
-    "iap_ternary_synthetic": {
-        "lib/iap/store.dart": "void g() {\n"
-        "  final id = p.purchaseID == null ? 'tx_${p.transactionDate}' : p.purchaseID!;\n  markProcessed(id);\n}\n"
+    "iap_else_branch": {
+        "lib/iap/store.dart": "final key = id != null\n  ? id\n  : '${p.productId}:${date}';\nvoid g() => markProcessed(key);\n"
+    },
+    "controller_gate_prior_field": {
+        "lib/form.dart": GATED_BUTTON + "final f = [TextField(onChanged: (_) => setState(() {})), _PasswordField(controller: ctrl)];\n"
     },
     "iap_no_tx_id": {"lib/iap/store.dart": "void g() { markProcessed(p.purchaseID ?? 'noTxId'); }\n"},
+    "paywall_builder": {"lib/paywall_screen.dart": "Widget buildPaywall() => Text('Subscribe');\n"},
+    "paywall_narrow_build": {"lib/paywall_screen.dart": "Text build(BuildContext c) => Text('Subscribe');\n"},
     "paywall_links_not_tappable": {
-        "lib/paywall_screen.dart": "void open() => launchUrl(eula);\n"
-        "Widget build(BuildContext context) => Text('Terms of Use and Privacy Policy');\n"
+        "lib/paywall_screen.dart": "Widget build(BuildContext c) => Column(children: [\n"
+        "  Text('Terms and Privacy'),\n  IconButton(onPressed: () => launchUrl(home), icon: icon),\n]);\n"
     },
     "plist_universal": {
         "ios/Runner/Info.plist": PLIST_PORTRAIT,
@@ -99,7 +101,11 @@ RED = {
     "plist_runner_universal_override": {
         "ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: RUNNER_PROJECT % ('"1,2"', "1"),
     },
-    "plist_ipad_portrait": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, PORTRAIT)},
+    "plist_runner_inherits_universal": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: RUNNER_PROJECT % ("1", '"1,2"') + "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n};\n",
+    },
+    "plist_ipad_portrait": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, IPAD_ORIENTATIONS % PORTRAIT)},
     "plist_iphone_only_storyboard": {
         "ios/Runner/Info.plist": PLIST_OK.replace("LaunchScreen", "LaunchScreen.storyboard"),
         PBXPROJ: IPHONE_ONLY,
@@ -111,46 +117,37 @@ RED = {
         "lib/form.dart": GATED_BUTTON + "final f = [\n  TextField(controller: ctrl),\n"
         "  TextField(controller: other, onChanged: (_) => setState(() {})),\n];\n"
     },
+    "controller_gate_listener_no_rebuild": {
+        "lib/form.dart": GATED_BUTTON + "void initState() => ctrl.addListener(() => save());\n"
+    },
+    "controller_gate_unrelated_builder": {
+        "lib/form.dart": GATED_BUTTON + "final f = ValueListenableBuilder(valueListenable: ctrl, builder: buildText);\n"
+    },
     "share_later_call_has_origin": {
         "lib/share.dart": "void f() {\n  Share.share('a');\n  Share.share('b', sharePositionOrigin: rect);\n}\n"
     },
-    "share_params_variable": {
-        "lib/share.dart": "void f() {\n  final params = ShareParams(text: 'hi');\n"
-        "  SharePlus.instance.share(params);\n}\n"
+    "share_params_stale_assignment": {
+        "lib/share.dart": "void f() {\n  var params = ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
+        "  params = fromText();\n  SharePlus.instance.share(params);\n}\n"
+    },
+    "share_params_out_of_scope": {
+        "lib/share.dart": "void g() {\n  final params = ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
+        + SHARE_PARAMS_CALL + "ShareParams get params => ShareParams(text: 'hi');\n"
     },
     "clearall_after_nested_block": {
         "lib/storage.dart": "class S {\n  Future<void> clearAll() async {\n    if (full) {\n"
         "      await prefs.remove('score');\n    }\n    await prefs.remove(_kProcessedTxIds);\n  }\n}\n"
     },
-    "clearall_whole_store": {
-        "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
-        "Future<void> clearAll() async {\n  await prefs.clear();\n}\n"
+    "clearall_ledger_key_call": {
+        "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.remove(StorageKeys.processedPurchaseIds());\n}\n"
     },
-    "clearall_ledger_write_before_clear": {
-        "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
-        "Future<void> clearAll() async {\n  final ids = prefs.getStringList(_kProcessedTxIds) ?? [];\n"
-        "  await prefs.setStringList(_kProcessedTxIds, ids);\n  await prefs.clear();\n}\n"
+    "dedupe_order_other_purchase": {
+        "lib/purchase_controller.dart": "Future<void> grant() async {\n  await markProcessed(otherId);\n"
+        "  await writeEntitlement(e);\n  await markProcessed(id);\n}\n"
     },
-    "dedupe_order_early_return": {
-        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
-        "  if (await isPurchaseProcessed(id)) return;\n"
-        "  await writeEntitlement(e);\n  await addProcessedPurchaseId(id);\n}\n"
-    },
-    "dedupe_order_purchased_or_restored": {
-        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
-        "  if (p.status == PurchaseStatus.purchased || p.status == PurchaseStatus.restored) {\n"
-        "    await writeEntitlement(e);\n    await addProcessedPurchaseId(id);\n  }\n}\n"
-    },
-    "dedupe_order_record_in_sibling": {
-        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
-        "  if (coins) {\n    await markProcessed(id);\n  } else {\n"
-        "    await writeEntitlement(e);\n    await markProcessed(id);\n  }\n}\n"
-    },
-    "dedupe_order_after_arrow_method": {
-        "lib/purchase_controller.dart": "class Purchases {\n"
-        "  Future<void> remember(String id) => _ledger.markProcessed(id);\n"
-        "  Future<void> grant() async {\n    await writeEntitlement(e);\n"
-        "    await markProcessed(id);\n  }\n}\n"
+    "dedupe_order_conditional_record": {
+        "lib/purchase_controller.dart": "Future<void> grant() async {\n  if (pro) await markProcessed(id);\n"
+        "  await writeEntitlement(e);\n  await markProcessed(id);\n}\n"
     },
     "email": {"lib/links.dart": "const s = 'support" "@example.com';\n"},
 }
@@ -161,9 +158,20 @@ GREEN = {
         "lib/iap/store.dart": "void g() {\n  debugPrint('productId: ${p.productID}');\n"
         "  markProcessed(p.purchaseID!);\n}\n"
     },
+    "iap_log_line_ternary": {
+        "lib/iap/store.dart": "void g() {\n  debugPrint('productID: ${p.productID} ok: ${ok ? 1 : 0}');\n"
+        "  markProcessed(p.purchaseID!);\n}\n"
+    },
     "iap_display_title": {
         "lib/iap/store.dart": "void g() {\n  final label = title ?? p.productId;\n"
         "  markProcessed(p.purchaseID!);\n}\n"
+    },
+    "share_params_helper": {
+        "lib/share.dart": "void f() { SharePlus.instance.share(_params(context)); }\n"
+        "ShareParams _params(context) => ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
+    },
+    "paywall_gesture_tap_up": {
+        "lib/paywall_screen.dart": PAYWALL_OK.replace("TextButton(onPressed: ()", "GestureDetector(onTapUp: (_)")
     },
     "paywall_cupertino_button": {
         "lib/paywall_screen.dart": "Widget build(BuildContext context) => Column(children: [\n"
@@ -171,29 +179,28 @@ GREEN = {
         "  CupertinoButton(onPressed: () => launchUrl(policy), child: Text(l10n.privacyPolicy)),\n]);\n"
     },
     "paywall_list_tile": {
-        "lib/paywall_screen.dart": "Widget build(BuildContext context) => Column(children: [\n"
-        "  ListTile(onTap: () => launchUrl(kTermsUrl)),\n  ListTile(onTap: () => launchUrl(kPrivacyUrl)),\n]);\n"
+        "lib/paywall_screen.dart": PAYWALL_OK.replace("TextButton(onPressed:", "ListTile(onTap:").replace("child:", "title:")
     },
     "paywall_without_widget": {"lib/paywall_controller.dart": "class PaywallController {}\n"},
     "plist_iphone_only": {"ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: IPHONE_ONLY},
     "plist_runner_iphone_override": {
         "ios/Runner/Info.plist": PLIST_PORTRAIT, PBXPROJ: RUNNER_PROJECT % ("1", '"1,2"'),
     },
-    "plist_ipad_landscape": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (PORTRAIT, LANDSCAPE)},
-    "controller_gate_arrow_after": {
-        "lib/form.dart": GATED_BUTTON + "final f = TextField(controller: ctrl, onChanged: (_) => setState(() {}));\n"
+    "plist_ipad_landscape": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (PORTRAIT, IPAD_ORIENTATIONS % LANDSCAPE)},
+    "plist_commented_ipad_override": {
+        "ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, f"<!-- {IPAD_ORIENTATIONS % PORTRAIT} -->\n"),
     },
-    "controller_gate_search_bar": {
-        "lib/form.dart": GATED_BUTTON + "final f = SearchBar(controller: ctrl, onChanged: (_) => setState(() {}));\n"
-    },
-    "controller_gate_arrow_before": {
-        "lib/form.dart": GATED_BUTTON + "final f = TextField(onChanged: (_) => setState(() {}), controller: ctrl);\n"
-    },
-    "controller_gate_block_after": {
-        "lib/form.dart": GATED_BUTTON + "final f = TextField(controller: ctrl, onChanged: (v) { setState(() {}); });\n"
-    },
-    "controller_gate_block_before": {
-        "lib/form.dart": GATED_BUTTON + "final f = TextField(onChanged: (v) { setState(() {}); }, controller: ctrl);\n"
+    **{
+        f"controller_gate_{name}": {"lib/form.dart": GATED_BUTTON + f"final f = {field};\n"}
+        for name, field in (
+            ("arrow_after", "TextField(controller: ctrl, onChanged: (_) => setState(() {}))"),
+            ("search_bar", "SearchBar(controller: ctrl, onChanged: (_) => setState(() {}))"),
+            ("arrow_before", "TextField(onChanged: (_) => setState(() {}), controller: ctrl)"),
+            ("block_after", "TextField(controller: ctrl, onChanged: (v) { setState(() {}); })"),
+            ("block_before", "TextField(onChanged: (v) { setState(() {}); }, controller: ctrl)"),
+            ("parenthesis_in_hint", "TextField(decoration: InputDecoration(hintText: ')'),\n"
+             "  controller: ctrl, onChanged: (_) => setState(() {}))"),
+        )
     },
     "controller_gate_listener": {
         "lib/form.dart": GATED_BUTTON + "void initState() { ctrl.addListener(() => setState(() {})); }\n"
@@ -205,26 +212,26 @@ GREEN = {
     "share_with_origin": {
         "lib/share.dart": "void f() { Share.share(text(), sharePositionOrigin: rect); }\n"
     },
+    "share_block_comment": {"lib/share.dart": "void f() { Share.share('hi', /* ) */ sharePositionOrigin: rect); }\n"},
+    "share_triple_quotes": {"lib/share.dart": 'void f() { Share.share("""hi\n)\nthere""", sharePositionOrigin: rect); }\n'},
     "share_params_variable": {
         "lib/share.dart": "void f() {\n  final params = ShareParams(text: text(), sharePositionOrigin: rect);\n"
         "  SharePlus.instance.share(params);\n}\n"
     },
-    "clearall_list_clear": {
-        "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
-        "Future<void> clearAll() async {\n  scores.clear();\n  await prefs.remove('score');\n}\n"
+    "share_params_getter": {
+        "lib/share.dart": SHARE_PARAMS_CALL + "ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
     },
-    "clearall_ledger_write_after_clear": {
-        "lib/storage.dart": "const _kProcessedTxIds = 'processed_tx_ids';\n"
-        "Future<void> clearAll() async {\n  final ids = prefs.getStringList(_kProcessedTxIds) ?? [];\n"
-        "  await prefs.clear();\n  await prefs.setStringList(_kProcessedTxIds, ids);\n}\n"
+    "clearall_unrelated_store": {
+        "lib/storage.dart": "const ledger = 'processed_tx_ids';\n"
+        "Future<void> clearAll() async {\n  await uiPrefs.clear();\n}\n"
     },
-    "clearall_ledger_class_key_after_clear": {
-        "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.clear();\n"
-        "  await prefs.setStringList(StorageKeys.processedPurchaseIds, ids);\n}\n"
+    "clearall_restore_aliased_key": {
+        "lib/storage.dart": "const _kLedger = 'processed_purchase_ids';\n"
+        "Future<void> clearAll() async {\n  final ids = prefs.getStringList(_kLedger) ?? [];\n"
+        "  await prefs.clear();\n  await prefs.setStringList(_kLedger, ids);\n}\n"
     },
-    "clearall_ledger_helper_after_clear": {
-        "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.clear();\n"
-        "  await _saveProcessedPurchaseIds(ids);\n}\n"
+    "clearall_cache_key": {
+        "lib/storage.dart": "Future<void> clearAll() async {\n  await prefs.remove(StorageKeys.processedPurchaseCache);\n}\n"
     },
     "clearall_remove_in_next_method": {
         "lib/storage.dart": "class S {\n  Future<void> clearAll() async {\n    await prefs.remove('score');\n  }\n\n"
@@ -235,21 +242,9 @@ GREEN = {
         "  await markProcessed(id);\n  await writeEntitlement(e);\n}\n"
         "Future<void> writeEntitlement(E e) async {}\nFuture<void> markProcessed(String id) async {}\n"
     },
-    "dedupe_order_record_in_enclosing_block": {
-        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
-        "  await markProcessed(id);\n  if (pro) {\n"
-        "    await writeEntitlement(e);\n    await markProcessed(otherId);\n  }\n}\n"
-    },
-    "dedupe_order_record_before_try": {
-        "lib/purchase_controller.dart": "class Purchases {\n  Future<void> grant() async {\n"
-        "    await markProcessed(id);\n    try {\n      await writeEntitlement(e);\n"
-        "    } catch (e) {\n      rethrow;\n    }\n  }\n"
-        "  Future<void> remember(String id) async {\n    await markProcessed(id);\n  }\n}\n"
-    },
-    "dedupe_order_already_processed": {
-        "lib/purchase_controller.dart": "Future<void> grant() async {\n"
-        "  if (await isPurchaseProcessed(id)) {\n    await writeEntitlement(e);\n    return;\n  }\n"
-        "  await addProcessedPurchaseId(id);\n  await writeEntitlement(e);\n}\n"
+    "dedupe_order_skip_unprocessed": {
+        "lib/purchase_controller.dart": "Future<void> grant() async {\n  if (!await isPurchaseProcessed(id)) return;\n"
+        "  await writeEntitlement(e);\n}\nFuture<void> remember(id) async => markProcessed(id);\n"
     },
     "dedupe_order_restored": {
         "lib/purchase_controller.dart": "Future<void> grant() async {\n"

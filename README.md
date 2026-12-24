@@ -16,12 +16,12 @@ git clone https://github.com/AndiF1208/pre-commit-audit.git && ./pre-commit-audi
 | --- | --- | --- |
 | `Share.share`, `Share.shareXFiles`, or `SharePlus.share` without `sharePositionOrigin` | With older `share_plus` versions the share sheet can crash on iPad, an App Review issue under Guideline 2.1. | Pass a valid `sharePositionOrigin` to the share call. |
 | In-app purchase dedupe key that falls back to a product ID or synthetic string | Restoring purchases can grant the same purchase more than once. Checks Dart files in an `iap` folder and `*purchase*.dart` files in a `controllers` folder. | Key the processed-purchase ledger by the real purchase ID. |
-| `clearAll()` removes the processed-purchase ledger or clears the whole store that holds it | Clearing data can allow previously processed purchases to be granted again. | Preserve the processed-purchase ledger when clearing other data. |
-| Paywall files without tappable Terms of Use (EULA) and Privacy Policy links | Missing subscription links are an App Review issue under Guideline 3.1.2. Checks Dart files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*` that contain `Widget build(`. | Add both links and open them through `url_launcher`. |
-| Incorrect settings in `ios/Runner/Info.plist` | Flags a portrait-only universal app without `UIRequiresFullScreen=true`, or a `UILaunchStoryboardName` value other than exactly `LaunchScreen`. iPhone-only projects skip the orientation rule. | Set `UIRequiresFullScreen` to `true` for a portrait-only universal app, and set `UILaunchStoryboardName` to `LaunchScreen`. Apple has deprecated `UIRequiresFullScreen` since iPadOS 26; supporting all orientations and resizing is the lasting fix. |
+| `clearAll()` calls `remove(...)` with a processed-purchase ledger key | Clearing data can allow previously processed purchases to be granted again. | Preserve the processed-purchase ledger when clearing other data. |
+| Paywall files without tappable Terms of Use (EULA) and Privacy Policy links | Missing subscription links are an App Review issue under Guideline 3.1.2. Checks Dart files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*` that contain the word `Widget` or `BuildContext`. | Add both links and open them through `url_launcher`. |
+| Incorrect settings in `ios/Runner/Info.plist` | Flags a portrait-only universal app without `UIRequiresFullScreen=true`, or a `UILaunchStoryboardName` value other than exactly `LaunchScreen`. It ignores XML comments. It skips the orientation rule only if it finds device-family values and all of them are iPhone-only. It uses Runner settings if every Runner block sets `TARGETED_DEVICE_FAMILY`, and scans the whole project file otherwise. | Set `UIRequiresFullScreen` to `true` for a portrait-only universal app, and set `UILaunchStoryboardName` to `LaunchScreen`. Apple has deprecated `UIRequiresFullScreen` since iPadOS 26; supporting all orientations and resizing is the lasting fix. |
 | Analytics, advertising, or crash reporting SDKs in `pubspec.yaml` | These dependencies conflict with the privacy-first app policy enforced by this check. | Remove the flagged dependencies or allow selected packages with `PCA_ALLOW_SDKS`. |
 | Placeholder URLs or email addresses in `lib/` | App code still contains placeholder links or contact details. | Replace placeholders with the app's actual URLs and contact email addresses. |
-| Button `onPressed` gated on `controller.text` without a rebuild trigger | Pasted text may leave the button disabled, causing a functional issue under Guideline 2.1. | Call `setState` from `TextField.onChanged`, or use `addListener` or a `ValueListenableBuilder` on the controller. |
+| Button `onPressed` gated on `controller.text` without a rebuild trigger | Pasted text may leave the button disabled, causing a functional issue under Guideline 2.1. | Call `setState` from `TextField.onChanged` or an inline `addListener` callback for the same controller. An `onChanged` before `controller:` counts only when no other call, such as `InputDecoration(...)`, stands between its `setState` call and `controller:`. You can also put the button inside a `ValueListenableBuilder` that listens to that controller. |
 | `TapGestureRecognizer` created inside `StatelessWidget.build` | The recognizer is never disposed, causing a leak. | Move recognizer ownership out of `build` and dispose it when no longer needed. |
 | `purchase_controller.dart` writes the entitlement before recording the purchase ID | A crash between those writes can result in a duplicate grant. | Record the purchase ID before writing the entitlement. |
 | **Warning only:** hard-coded subscription prices in paywall copy, such as `$4.99/month` | A literal price can differ from the actual subscription price. This warning never blocks a commit. | Use the product's current price instead of a hard-coded price string. |
@@ -34,7 +34,7 @@ You need Git and Python 3.9+. The audit script has no third-party Python depende
 
 ### Option A: Plain Git hook
 
-Run the install line at the top of this page with the path to your Flutter app. Keep the clone in place, because the hook is a symlink into it and Git skips a broken link without a message. If you move the clone, run the installer again.
+Run the install line at the top of this page with the path to your Flutter app. Keep the clone in place, because the hook is a symlink into it and Git skips a broken link without a message. If you move the clone, delete the old `.git/hooks/pre-commit` symlink in your app, then run `install_hook.sh` from the new clone location. Leave `pre-commit.bak` in place.
 
 The installer:
 
@@ -133,7 +133,7 @@ This setting allows the named packages through the SDK check. The other checks s
 
 ## Limitations
 
-- Checks use regular expressions over Dart, plist, and YAML text. They are heuristics, not a compiler: for example, the paywall check looks for Terms, Privacy, launch and tap tokens anywhere in the file, and the share check looks for `sharePositionOrigin` inside the call or in the `ShareParams` variable passed to it.
+- Checks use regular expressions over Dart, plist, and YAML text. The paywall check looks for Terms, Privacy, signs that a URL is opened, and a supported tap widget or recognizer anywhere in the file. The share check looks for `sharePositionOrigin` in the call or the `ShareParams` passed to it. It scans 1,500 characters from the call only for `SharePlus` calls and plain-name arguments that do not resolve to `ShareParams`. A `Share.share` or `Share.shareXFiles` call with its arguments written out is checked only inside its own brackets. The `clearAll()` check does not see a `clear()` of the whole store. The entitlement check skips a write when it sees an already-processed or restored check in the 40 lines before it.
 - The script reads files from the working tree, not the Git index. With a plain Git hook, unstaged edits are included; the pre-commit framework stashes unstaged changes before running hooks.
 - When run without a path, the hook starts at the repository root, so the Flutter app must be at the root. For a Flutter app in a subfolder, add `args: [path/to/app]` to the pre-commit framework hook entry, or run `python3 pre_commit_audit.py path/to/app` yourself or in CI.
 - `*paywall*` files are skipped when their path under `lib/` contains `brand`, and `*shop_screen*` files when their name contains `workshop`.
@@ -161,7 +161,7 @@ The audit finds URLs and email addresses in `lib/` that use one of the domains l
 
 ### Can it check in-app purchases?
 
-It checks the code for three causes of duplicate grants: a dedupe key with a fallback, `clearAll()` deleting the ledger, and an entitlement written before the purchase ID is recorded. It does not make test purchases or look for a Restore Purchases button.
+It looks for product ID or synthetic dedupe fallbacks, ledger keys removed by `clearAll()`, and entitlement writes followed by a purchase record call within 15 lines. It does not make test purchases or look for a Restore Purchases button.
 
 ### Are Flutter apps often rejected by Apple?
 
