@@ -15,13 +15,13 @@ git clone https://github.com/AndiF1208/pre-commit-audit.git && ./pre-commit-audi
 | Check | Why Apple rejects or what breaks | Fix |
 | --- | --- | --- |
 | `Share.share`, `Share.shareXFiles`, or `SharePlus.share` without `sharePositionOrigin` | With older `share_plus` versions the share sheet can crash on iPad, an App Review issue under Guideline 2.1. | Pass a valid `sharePositionOrigin` to the share call. |
-| In-app purchase dedupe key that falls back to a product ID or synthetic string | Restoring purchases can grant the same purchase more than once. Checks Dart files in an `iap` folder and `*purchase*.dart` files in a `controllers` folder. A `?? productID` fallback counts only when it is written inside a record call such as `markProcessed(...)`, on the same line. | Key the processed-purchase ledger by the real purchase ID. |
-| `clearAll()` calls `remove(...)` with a processed-purchase ledger key | Clearing data can allow previously processed purchases to be granted again. | Preserve the processed-purchase ledger when clearing other data. |
-| Paywall files without tappable Terms of Use (EULA) and Privacy Policy links | Missing subscription links are an App Review issue under Guideline 3.1.2. Checks Dart files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*`. It skips such a file only if its name ends in `_controller.dart`, `_service.dart`, `_repository.dart`, `_model.dart`, `_state.dart`, `_provider.dart`, `_bloc.dart`, or `_cubit.dart` and it has none of these: the word `Widget` or `BuildContext`, a `Text(...)` call, a `child:` or `children:` argument, or an import of Flutter's `material.dart`, `cupertino.dart`, or `widgets.dart`. | Add both links and open them through `url_launcher`. |
-| Incorrect settings in `ios/Runner/Info.plist` | Flags a portrait-only universal app without `UIRequiresFullScreen=true`, or a `UILaunchStoryboardName` value other than exactly `LaunchScreen`. It ignores XML comments. It skips the orientation rule only if every Runner block in `project.pbxproj` sets `TARGETED_DEVICE_FAMILY` to iPhone only, and these blocks cover all configuration names in the file. A Runner block is one that sets `INFOPLIST_FILE` to `Runner/Info.plist`. A value set only at project level or in an `.xcconfig` file does not count. | Set `UIRequiresFullScreen` to `true` for a portrait-only universal app, and set `UILaunchStoryboardName` to `LaunchScreen`. Apple has deprecated `UIRequiresFullScreen` since iPadOS 26; supporting all orientations and resizing is the lasting fix. |
+| In-app purchase dedupe key that falls back to a product ID or synthetic string | Restoring purchases can grant the same purchase more than once. | Key the processed-purchase ledger by the real purchase ID. |
+| `clearAll()` deletes the processed-purchase ledger | Clearing data can allow previously processed purchases to be granted again. | Preserve the processed-purchase ledger when clearing other data. |
+| Paywall files without tappable Terms of Use (EULA) and Privacy Policy links | Missing subscription links are an App Review issue under Guideline 3.1.2. Checks files matching `*paywall*`, `*shop_screen*`, and `*purchase_sheet*`. | Add both links and open them through `url_launcher`. |
+| Incorrect settings in `ios/Runner/Info.plist` | Flags a portrait-only universal app without `UIRequiresFullScreen=true`, or a `UILaunchStoryboardName` value other than exactly `LaunchScreen`. | Set `UIRequiresFullScreen` to `true` for a portrait-only universal app, and set `UILaunchStoryboardName` to `LaunchScreen`. |
 | Analytics, advertising, or crash reporting SDKs in `pubspec.yaml` | These dependencies conflict with the privacy-first app policy enforced by this check. | Remove the flagged dependencies or allow selected packages with `PCA_ALLOW_SDKS`. |
 | Placeholder URLs or email addresses in `lib/` | App code still contains placeholder links or contact details. | Replace placeholders with the app's actual URLs and contact email addresses. |
-| Button `onPressed` gated on `controller.text` without a rebuild trigger | Pasted text may leave the button disabled, causing a functional issue under Guideline 2.1. | Call `setState` from `TextField.onChanged` or an inline `addListener` callback for the same controller. The `onChanged` counts only as a direct argument of the same call as `controller:`, in either order. You can also put the button inside a `ValueListenableBuilder` whose first argument is `valueListenable:` with that controller. |
+| Button `onPressed` gated on `controller.text` without a `TextField.onChanged` callback calling `setState` | Pasted text may leave the button disabled, causing a functional issue under Guideline 2.1. | Call `setState` from `TextField.onChanged` so the button state updates. |
 | `TapGestureRecognizer` created inside `StatelessWidget.build` | The recognizer is never disposed, causing a leak. | Move recognizer ownership out of `build` and dispose it when no longer needed. |
 | `purchase_controller.dart` writes the entitlement before recording the purchase ID | A crash between those writes can result in a duplicate grant. | Record the purchase ID before writing the entitlement. |
 | **Warning only:** hard-coded subscription prices in paywall copy, such as `$4.99/month` | A literal price can differ from the actual subscription price. This warning never blocks a commit. | Use the product's current price instead of a hard-coded price string. |
@@ -103,11 +103,11 @@ The privacy-first SDK check flags these packages in `pubspec.yaml`:
 
 ```text
 firebase_analytics
-mixpanel_flutter
-amplitude_flutter
-segment_analytics
-posthog_flutter
-appsflyer_sdk
+mixpanel
+amplitude
+segment_analytics_flutter
+posthog
+appsflyer
 adjust_sdk
 google_mobile_ads
 applovin_max
@@ -133,13 +133,12 @@ This setting allows the named packages through the SDK check. The other checks s
 
 ## Limitations
 
-- Checks use regular expressions over Dart, plist, and YAML text. The paywall check looks for Terms, Privacy, signs that a URL is opened, and a supported tap widget or recognizer anywhere in the file. The share check looks for `sharePositionOrigin` in the call or the `ShareParams` passed to it. If the passed name belongs to several getters that return `ShareParams(...)` with an arrow or a single `return`, each of them must contain it. The check scans 1,500 characters from the call only for `SharePlus` calls and plain-name arguments that do not resolve to `ShareParams`. A `Share.share` or `Share.shareXFiles` call with its arguments written out is checked only inside its own brackets. The `clearAll()` check does not see a `clear()` of the whole store. The entitlement check skips a write when it sees an already-processed or restored check in the 40 lines before it.
-- The script reads files from the working tree, not the Git index. With a plain Git hook, unstaged edits are included; the pre-commit framework stashes unstaged changes before running hooks.
-- When run without a path, the hook starts at the repository root, so the Flutter app must be at the root. For a Flutter app in a subfolder, add `args: [path/to/app]` to the pre-commit framework hook entry, or run `python3 pre_commit_audit.py path/to/app` yourself or in CI.
-- `*paywall*` files are skipped when their path under `lib/` contains `brand`, and `*shop_screen*` files when their name contains `workshop`.
-- False positives are possible. Inspect flagged code before deciding whether to fix it or use `git commit --no-verify` for one commit.
-- A clean audit does not guarantee App Store approval or detect every possible runtime problem.
-- The SDK check enforces a privacy-first project policy. It does not mean Apple prohibits every listed SDK.
+- Checks use regular expressions over text, so they can miss problems or flag correct code. Comments in Dart and plist files are not ignored. Inspect flagged code before you fix it or skip the hook.
+- The share check looks for the text `sharePositionOrigin` in the 1,500 characters from the start of each call. A match in later code can hide a missing argument, and an origin set in a `ShareParams` object before the call is not seen.
+- The paywall check looks for its words anywhere in the file. It skips `*paywall*` files with `brand` in their path under `lib/`. The button check accepts only `controller:` followed by `onChanged: (...) => setState(...)`, not `addListener` or a `{ ... }` body.
+- The dedupe key check covers only Dart files in an `iap` folder and `*purchase*.dart` files in a `controllers` folder. It finds `?? productId` but not `?? productID`. The `clearAll()` check does not see a `clear()` of the whole store.
+- The `Info.plist` check also flags portrait-only iPhone apps without `UIRequiresFullScreen=true`. SDK names are matched exactly, so `posthog_flutter`, `mixpanel_flutter`, `amplitude_flutter`, and `appsflyer_sdk` are not found. The SDK list is a project policy, not a list of SDKs that Apple prohibits.
+- The script reads the working tree, not the Git index, so a plain Git hook includes unstaged edits. Without a path, the Flutter app must be at the repository root. For an app in a subfolder, add `args: [path/to/app]` to the framework hook entry, or run `python3 pre_commit_audit.py path/to/app` yourself or in CI.
 
 ## FAQ
 
