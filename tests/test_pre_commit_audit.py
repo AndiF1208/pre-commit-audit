@@ -23,7 +23,7 @@ PLIST_PER_DEVICE = "<plist><dict><key>UISupportedInterfaceOrientations</key><arr
 IPAD_ORIENTATIONS = "<key>UISupportedInterfaceOrientations~ipad</key><array>%s</array>\n"
 
 PBXPROJ = "ios/Runner.xcodeproj/project.pbxproj"
-IPHONE_ONLY = "TARGETED_DEVICE_FAMILY = 1;\nTARGETED_DEVICE_FAMILY = 1;\n"
+IPHONE_ONLY = "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n  TARGETED_DEVICE_FAMILY = 1;\n};\n" * 2
 RUNNER_PROJECT = """buildSettings = {
   INFOPLIST_FILE = Runner/Info.plist;
   HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/**";
@@ -76,6 +76,7 @@ RED = {
         for name, expr in (
             ("productID", "p.purchaseID ?? p.productID"), ("productId", "p.purchaseID ?? p.productId"),
             ("raw_id", "rawId ?? p.productId"), ("trimmed_id", "p.purchaseID?.trim() ?? p.productId"),
+            ("identifier", "p.transactionIdentifier ?? p.productId"),
         )
     },
     "iap_default_param": {
@@ -89,6 +90,7 @@ RED = {
     },
     "iap_no_tx_id": {"lib/iap/store.dart": "void g() { markProcessed(p.purchaseID ?? 'noTxId'); }\n"},
     "paywall_builder": {"lib/paywall_screen.dart": "Widget buildPaywall() => Text('Subscribe');\n"},
+    "paywall_narrow_builder": {"lib/paywall_screen.dart": "Text buildPaywall() => Text('Subscribe');\n"},
     "paywall_narrow_build": {"lib/paywall_screen.dart": "Text build(BuildContext c) => Text('Subscribe');\n"},
     "paywall_links_not_tappable": {
         "lib/paywall_screen.dart": "Widget build(BuildContext c) => Column(children: [\n"
@@ -105,6 +107,15 @@ RED = {
         "ios/Runner/Info.plist": PLIST_PORTRAIT,
         PBXPROJ: RUNNER_PROJECT % ("1", '"1,2"') + "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n};\n",
     },
+    "plist_runner_family_in_one_block": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: IPHONE_ONLY.replace("  TARGETED_DEVICE_FAMILY = 1;\n", "", 1),
+    },
+    "plist_project_level_family": {
+        "ios/Runner/Info.plist": PLIST_PORTRAIT,
+        PBXPROJ: "buildSettings = {\n  INFOPLIST_FILE = Runner/Info.plist;\n};\n"
+        "buildSettings = {\n  TARGETED_DEVICE_FAMILY = 1;\n};\n",
+    },
     "plist_ipad_portrait": {"ios/Runner/Info.plist": PLIST_PER_DEVICE % (LANDSCAPE, IPAD_ORIENTATIONS % PORTRAIT)},
     "plist_iphone_only_storyboard": {
         "ios/Runner/Info.plist": PLIST_OK.replace("LaunchScreen", "LaunchScreen.storyboard"),
@@ -117,11 +128,25 @@ RED = {
         "lib/form.dart": GATED_BUTTON + "final f = [\n  TextField(controller: ctrl),\n"
         "  TextField(controller: other, onChanged: (_) => setState(() {})),\n];\n"
     },
+    **{
+        f"controller_gate_checkbox_{name}": {"lib/form.dart": GATED_BUTTON + f"final f = [{widgets}];\n"}
+        for name, widgets in (
+            ("arrow", "TextField(controller: ctrl), Checkbox(onChanged: (_) => setState(() {}))"),
+            ("after_comma", "TextField(controller: ctrl, maxLines: 1), Checkbox(onChanged: (_) => setState(() {}))"),
+            ("block", "TextField(controller: ctrl, maxLines: 1), Checkbox(onChanged: (_) { setState(() {}); })"),
+        )
+    },
     "controller_gate_listener_no_rebuild": {
         "lib/form.dart": GATED_BUTTON + "void initState() => ctrl.addListener(() => save());\n"
     },
     "controller_gate_unrelated_builder": {
         "lib/form.dart": GATED_BUTTON + "final f = ValueListenableBuilder(valueListenable: ctrl, builder: buildText);\n"
+    },
+    "controller_gate_nested_builder": {
+        "lib/form.dart": "final f = ValueListenableBuilder(\n  valueListenable: other,\n"
+        "  builder: (_, v, w) => Column(children: [\n"
+        "    ValueListenableBuilder(valueListenable: ctrl, builder: buildText),\n"
+        "    ElevatedButton(onPressed: ctrl.text.isEmpty ? null : go),\n  ]),\n);\n"
     },
     "share_later_call_has_origin": {
         "lib/share.dart": "void f() {\n  Share.share('a');\n  Share.share('b', sharePositionOrigin: rect);\n}\n"
@@ -133,6 +158,16 @@ RED = {
     "share_params_out_of_scope": {
         "lib/share.dart": "void g() {\n  final params = ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
         + SHARE_PARAMS_CALL + "ShareParams get params => ShareParams(text: 'hi');\n"
+    },
+    "share_params_inner_block": {
+        "lib/share.dart": "class S {\n  void f() {\n    if (a) {\n"
+        "      final params = ShareParams(text: 'hi', sharePositionOrigin: rect);\n"
+        "    }\n    SharePlus.instance.share(params);\n  }\n}\n"
+    },
+    "share_params_getter_other_class": {
+        "lib/share.dart": "class A {\n  ShareParams get params => ShareParams(text: 'hi');\n"
+        "  void f() => SharePlus.instance.share(params);\n}\n" + "\n" * 1500
+        + "class B {\n  ShareParams get params => ShareParams(text: 'hi', sharePositionOrigin: rect);\n}\n"
     },
     "clearall_after_nested_block": {
         "lib/storage.dart": "class S {\n  Future<void> clearAll() async {\n    if (full) {\n"
@@ -172,6 +207,10 @@ GREEN = {
     },
     "iap_display_title": {
         "lib/iap/store.dart": "void g() {\n  final label = title ?? p.productId;\n"
+        "  markProcessed(p.purchaseID!);\n}\n"
+    },
+    "iap_display_product_id": {
+        "lib/iap/store.dart": "void g() {\n  final label = p.purchaseID ?? p.productID;\n"
         "  markProcessed(p.purchaseID!);\n}\n"
     },
     "share_params_helper": {
@@ -221,6 +260,9 @@ GREEN = {
         "lib/share.dart": "void f() { Share.share(text(), sharePositionOrigin: rect); }\n"
     },
     "share_block_comment": {"lib/share.dart": "void f() { Share.share('hi', /* ) */ sharePositionOrigin: rect); }\n"},
+    "share_nested_comment": {
+        "lib/share.dart": "void f() { Share.share('hi', /* a /* b */ ) */ sharePositionOrigin: rect); }\n"
+    },
     "share_triple_quotes": {"lib/share.dart": 'void f() { Share.share("""hi\n)\nthere""", sharePositionOrigin: rect); }\n'},
     "share_params_variable": {
         "lib/share.dart": "void f() {\n  final params = ShareParams(text: text(), sharePositionOrigin: rect);\n"
